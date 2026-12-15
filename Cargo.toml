@@ -1,0 +1,33 @@
+[package]
+name = "agx"
+version = "0.1.0"
+edition = "2021"
+description = "Agent Session eXchange (agx) - k9s-style TUI for discovering, summarizing, sharing, and handing off AI coding agent sessions across machines and agents (Claude Code, Codex, Cline, Kiro, Gemini CLI)"
+license = "MIT"
+repository = "https://github.com/acshameless/agx"
+keywords = ["ai", "agent", "tui", "ratatui", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "agx"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+dirs = "5.0"
+ratatui = "0.29"
+regex = "1.11"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+unicode-width = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
