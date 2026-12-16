@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>agx: Agent Session eXchange</title>
+  <meta name="description" content="One Rust binary to discover, search, fork, encrypt, sync, and hand off AI coding agent sessions across Claude Code, Codex, Cline, Kiro, and Gemini CLI.">
+  <meta property="og:title" content="agx: Agent Session eXchange">
+  <meta property="og:description" content="Own your AI coding context across machines and agents.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230D1117'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%2338BDF8' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="agx home">
+        <span class="brand-mark">agx</span>
+        <span class="brand-sub" data-i18n="brandSub">Agent Session eXchange</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#workflow" data-i18n="navWorkflow">Workflows</a>
+        <a href="#storage" data-i18n="navStorage">Storage &amp; Privacy</a>
+        <a href="#install" data-i18n="navInstall">Install</a>
+        <a href="#spec" data-i18n="navSpec">Open Spec</a>
+      </nav>
+      <div class="header-actions">
+        <div class="segmented" role="group" aria-label="Language switch">
+          <button type="button" class="seg-btn is-active" data-lang="zh">中文</button>
+          <button type="button" class="seg-btn" data-lang="en">EN</button>
+        </div>
+        <a class="nav-gh" href="https://github.com/acshameless/agx" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-inner">
+        <h1 class="hero-title" data-i18n="heroTitle">把 AI 编程上下文握在自己手里</h1>
+        <p class="hero-copy" data-i18n="heroCopy">单一 Rust 静态二进制文件，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间统一检索、分叉、加密同步并安全交接会话。</p>
+        <div class="hero-cta">
+          <a class="btn-primary" href="#install" data-i18n="heroCta">立即安装 agx</a>
+        </div>
+
+        <div class="workbench" aria-label="Interactive agx terminal preview">
+          <div class="wb-chrome">
+            <div class="wb-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="wb-tabs" role="tablist" aria-label="Workbench views">
+              <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="sessions">Sessions</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="handoff">Handoff Pre-flight</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="mcp">MCP Recall</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="fork">Fork &amp; Diff</button>
+            </div>
+            <div class="wb-meta">host:mac-studio · sync:s3(auto)</div>
+          </div>
+
+          <div class="wb-screen" id="wbScreen"></div>
+
+          <div class="wb-footer">
+            <span class="wb-crumb" id="wbCrumb">&lt;sessions&gt;</span>
+            <span class="wb-hint" id="wbHint" data-i18n="wbHintSessions">按顶部标签切换视图，或在 Handoff 视图中切换目标 Agent 实时查看 EnvDiff</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="workflow">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="wfHeading">让每一次推理过程成为可复用的工程资产</h2>
+          <p class="section-desc" data-i18n="wfDesc">不只是查历史记录。agx 将分散在不同机器与不同 Agent 中的对话变成可检索、可分叉、可被其他 Agent 自主调用的共享上下文总线。</p>
+        </div>
+
+        <div class="wf-controls">
+          <div class="segmented segmented-wide" role="tablist" aria-label="Capability switcher">
+            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="handoff" data-i18n="capHandoff">跨 Agent 交接</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="mcp" data-i18n="capMcp">MCP 跨工具记忆</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="fork" data-i18n="capFork">会话分叉与对比</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">离线检索与蒸馏</button>
+          </div>
+        </div>
+
+        <div class="wf-stage" id="wfStage">
+          <div class="wf-narrative">
+            <h3 id="wfTitle"></h3>
+            <p id="wfBody"></p>
+            <ul class="wf-points" id="wfPoints"></ul>
+          </div>
+          <div class="wf-code-panel">
+            <div class="code-head">
+              <span id="wfCodeLabel">CLI</span>
+              <button type="button" class="copy-inline" id="wfCopyBtn" data-i18n="copyBtn">复制</button>
+            </div>
+            <pre><code id="wfCode"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tint" id="storage">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="stHeading">数据完全归你，按需选择同步媒介</h2>
+          <p class="section-desc" data-i18n="stDesc">agx 对所有原生 Agent 目录保持严格只读，绝不修改原件。同步采用显式共享机制，在离开本机前依次经过密钥脱敏、轮次裁剪与 XChaCha20-Poly1305 客户端零知识加密。</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="thBackend">同步后端</th>
+                <th data-i18n="thTargets">适用媒介</th>
+                <th data-i18n="thIsolation">冲突隔离策略</th>
+                <th data-i18n="thSetup">一键配置</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="cell-strong">Local Folder</td>
+                <td data-i18n="stLocalTarget">iCloud Drive、Dropbox、OneDrive、Syncthing、NAS (SMB/NFS)</td>
+                <td data-i18n="stLocalIso">按 hosts/&lt;host_id&gt;/ 分目录原子写入，天然零冲突</td>
+                <td><code>agx config --local-dir ~/Syncthing/agx</code></td>
+              </tr>
+              <tr>
+                <td class="cell-strong">S3 / R2</td>
+                <td data-i18n="stS3Target">AWS S3、Cloudflare R2、MinIO、Backblaze B2、阿里云 OSS</td>
+                <td data-i18n="stS3Iso">内置纯 Rust AWS SigV4 客户端与离线本地缓存，零外部 SDK 依赖</td>
+                <td><code>agx config --s3-bucket agx --s3-region auto</code></td>
+              </tr>
+              <tr>
+                <td class="cell-strong">Git Repo</td>
+                <td data-i18n="stGitTarget">GitHub、GitLab、Gitea 任意私有仓库</td>
+                <td data-i18n="stGitIso">分层 .gitignore 白名单与每主机永久分支 host/&lt;id&gt;，合并零冲突</td>
+                <td><code>agx config --repo git@github.com:you/agx-sync.git</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="privacy-strip">
+          <div class="privacy-item">
+            <h3 data-i18n="p1Title">严格只读原生目录</h3>
+            <p data-i18n="p1Body">仅读取 ~/.claude、~/.codex、~/.cline、~/.kiro 与 ~/.gemini，所有摘要、分叉与缓存全部隔离在 ~/.agx/。</p>
+          </div>
+          <div class="privacy-item">
+            <h3 data-i18n="p2Title">全后端 Pre-Push 脱敏</h3>
+            <p data-i18n="p2Body">自动替换 GitHub PAT、OpenAI/Anthropic Key、AWS AKIA、PEM 私钥与数据库连接串，并裁剪超大 Base64 图像。</p>
+          </div>
+          <div class="privacy-item">
+            <h3 data-i18n="p3Title">客户端零知识加密与按轮裁剪</h3>
+            <p data-i18n="p3Body">支持 XChaCha20-Poly1305 本地加密后上传，并可仅分享指定轮次范围（如 8..16），不暴露多余上下文。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="inHeading">三十秒开始使用</h2>
+          <p class="section-desc" data-i18n="inDesc">提供 Linux、macOS 与 Windows 预编译静态二进制，无需安装 Python 或 Node.js 运行时。</p>
+        </div>
+
+        <div class="install-panel">
+          <div class="install-bar">
+            <div class="segmented" role="tablist" aria-label="Platform selector">
+              <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-os="macos">macOS (arm64)</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-os="linux">Linux (amd64)</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-os="windows">Windows (amd64)</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-os="source">From Source</button>
+            </div>
+            <button type="button" class="copy-inline" id="installCopyBtn" data-i18n="copyBtn">复制</button>
+          </div>
+          <pre class="install-code"><code id="installCode"></code></pre>
+        </div>
+
+        <div class="install-cta-row">
+          <a class="btn-primary" href="https://github.com/acshameless/agx/releases" target="_blank" rel="noopener" data-i18n="releasesBtn">查看 GitHub Releases</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tint" id="spec">
+      <div class="container">
+        <div class="spec-grid">
+          <div class="spec-copy">
+            <h2 data-i18n="spHeading">开放会话规范与声明式适配器</h2>
+            <p data-i18n="spBody">agx 发布 Draft 2020-12 开放 JSON Schema（agent-session.v1.schema.json），任何社区工具只需几行 TOML 声明式配置，即可把 Cursor、Windsurf、Aider 或 OpenCode 接入统一的检索、同步与交接工作流。</p>
+            <ul class="wf-points">
+              <li data-i18n="spPt1">内置五大适配器：Claude Code、OpenAI Codex、Cline CLI、Kiro、Gemini CLI</li>
+              <li data-i18n="spPt2">通过 ~/.agx/adapters/*.toml 零代码扩展更多工具</li>
+              <li data-i18n="spPt3">MIT 开源协议，欢迎贡献新适配器与规范演进</li>
+            </ul>
+          </div>
+          <div class="wf-code-panel">
+            <div class="code-head">
+              <span>~/.agx/adapters/opencode.toml</span>
+            </div>
+            <pre><code>id = "opencode"
+display_name = "OpenCode"
+format = "json"
+glob = "~/.local/share/opencode/sessions/*.json"
+cwd_path = "/cwd"
+messages_path = "/messages"
+resume_cmd = ["opencode", "--session", "{id}"]
+launch_cmd = ["opencode"]</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark">agx</span>
+        <span data-i18n="footerTag">MIT 开源协议 · 属于开发者的会话上下文交换层</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/acshameless/agx" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/acshameless/agx/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener" data-i18n="footArch">架构设计</a>
+        <a href="https://github.com/acshameless/agx/blob/main/docs/ADAPTER_GUIDE.md" target="_blank" rel="noopener" data-i18n="footAdapter">适配器指南</a>
+        <a href="https://github.com/acshameless/agx/releases" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
