@@ -62,10 +62,17 @@ enum Commands {
         #[arg(long, default_value_t = 12)]
         limit: usize,
     },
-    /// View or update ~/.agx/config.json
+    /// View or update ~/.agx/config.json (supports both Git cloud repos and local/mounted folders)
     Config {
+        /// Sync backend: git | local
+        #[arg(long)]
+        backend: Option<String>,
+        /// Git remote URL (GitHub/GitLab/Gitea) — switches backend to `git`
         #[arg(long)]
         repo: Option<String>,
+        /// Local or cloud-mounted sync directory (iCloud/Dropbox/OneDrive/Syncthing/NAS) — switches backend to `local`
+        #[arg(long)]
+        local_dir: Option<String>,
         #[arg(long)]
         host_name: Option<String>,
         #[arg(long)]
@@ -295,7 +302,9 @@ fn main() -> Result<()> {
             }
         }
         Commands::Config {
+            backend,
             repo,
+            local_dir,
             host_name,
             branch,
             redact,
@@ -303,6 +312,24 @@ fn main() -> Result<()> {
             let mut changed = false;
             if let Some(r) = repo {
                 cfg.repo = r;
+                if backend.is_none() {
+                    cfg.sync_backend = "git".into();
+                }
+                changed = true;
+            }
+            if let Some(ld) = local_dir {
+                cfg.local_sync_dir = ld;
+                if backend.is_none() {
+                    cfg.sync_backend = "local".into();
+                }
+                changed = true;
+            }
+            if let Some(b) = backend {
+                let bl = b.to_lowercase();
+                if bl != "git" && bl != "local" {
+                    return Err(anyhow!("Invalid backend `{b}` (choose `git` or `local`)"));
+                }
+                cfg.sync_backend = bl;
                 changed = true;
             }
             if let Some(h) = host_name {
@@ -370,11 +397,12 @@ fn main() -> Result<()> {
             _ => {
                 let sessions = discover_all_sessions(&host_id, false, true);
                 let st = sync_status(&cfg, &sessions);
+                println!("Backend:         {}", st.backend);
                 println!("Configured:      {}", st.configured);
-                println!("Repository:      {}", if st.repo.is_empty() { "(none)" } else { &st.repo });
-                println!("Host / Branch:   {} ({})", st.host_name, st.branch);
+                println!("Target:          {}", if st.target.is_empty() { "(none)" } else { &st.target });
+                println!("Host / Scope:    {} ({})", st.host_name, st.branch);
                 println!("Auto-Sync:       {}", st.auto_sync);
-                println!("Cloned Locally:  {}", st.repo_cloned);
+                println!("Ready Locally:   {}", st.ready_locally);
                 println!("Shared Local:    {}", st.shared_local);
                 println!("Remote Shared:   {}", st.remote_sessions);
             }

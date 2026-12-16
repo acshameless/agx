@@ -1,5 +1,5 @@
 use crate::adapters::heuristic_summary;
-use crate::config::{sanitize_host_id, sync_repo_dir, AgxConfig};
+use crate::config::{load_config, sanitize_host_id, sync_repo_dir, AgxConfig};
 use crate::env_diff::collect_env_fingerprint;
 use crate::model::{EnvFingerprint, Lineage, Session, SyncState};
 use crate::redact::{sanitize_session_content, RedactionStats};
@@ -35,6 +35,7 @@ pub struct SharedSessionMeta {
 
 #[derive(Debug, Clone, Default)]
 pub struct PushReport {
+    pub backend: String,
     pub pushed_count: usize,
     pub unshared_removed: usize,
     pub redacted_total: usize,
@@ -47,12 +48,13 @@ pub struct PushReport {
 
 #[derive(Debug, Clone, Default)]
 pub struct SyncStatusInfo {
+    pub backend: String,
     pub configured: bool,
-    pub repo: String,
+    pub target: String,
     pub host_name: String,
     pub branch: String,
     pub auto_sync: bool,
-    pub repo_cloned: bool,
+    pub ready_locally: bool,
     pub shared_local: usize,
     pub remote_sessions: usize,
 }
@@ -70,6 +72,19 @@ pub fn session_dir_slug(agent: &str, sid: &str) -> String {
             .collect()
     };
     format!("{}__{}", clean(agent), clean(sid))
+}
+
+fn atomic_write(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("agx")
+    ));
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String> {
@@ -161,7 +176,7 @@ Managed automatically by **agx (Agent Session eXchange)**.\n\n\
 fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
     if cfg.repo.trim().is_empty() {
         return Err(anyhow!(
-            "Sync repository not configured. Run: agx config --repo <git-url>"
+            "Git sync repository not configured. Run: agx config --repo <git-url> (or use --local-dir <path>)"
         ));
     }
     let repo_dir = sync_repo_dir();
@@ -175,7 +190,6 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
     };
 
     if !repo_dir.join(".git").exists() {
-        // Clone if remote exists; otherwise initialize local repo with remote origin.
         let clone_out = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", cfg.repo.trim(), &repo_dir.to_string_lossy()])
@@ -196,7 +210,6 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
     let host_id = sanitize_host_id(&cfg.host_name);
     ensure_git_identity(&repo_dir, &host_id);
 
-    // Bootstrap empty repository on main with root .gitignore/.gitattributes/hosts/.gitignore ONLY once.
     let has_head = run_git(&repo_dir, &["rev-parse", "--verify", "HEAD"]).is_ok();
     if !has_head {
         let _ = run_git(&repo_dir, &["checkout", "-B", default_branch]);
@@ -245,7 +258,6 @@ fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
             &["checkout", "-b", &host_branch, &format!("origin/{host_branch}")],
         )?;
     } else {
-        // Branch from origin/main if available, else current default_branch
         let start_ref = if run_git(
             repo_dir,
             &[
@@ -263,6 +275,124 @@ fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
         run_git(repo_dir, &["checkout", "-b", &host_branch, &start_ref])?;
     }
     Ok(host_branch)
+}
+
+/// Shared staging helper used by BOTH `local` folder sync and `git` repo sync.
+/// Writes atomically under `<sync_root>/hosts/<host_id>/sessions/<agent>__<sid>/`
+/// with Pre-Push secret redaction; NEVER mutates native agent files.
+struct StagedResult {
+    allowed_slugs: BTreeSet<String>,
+    pushed_keys: Vec<(String, f64)>,
+}
+
+fn stage_shared_sessions(
+    cfg: &AgxConfig,
+    host_id: &str,
+    sessions_dir: &Path,
+    sessions: &[Session],
+    dry_run: bool,
+    report: &mut PushReport,
+) -> Result<StagedResult> {
+    let mut allowed_slugs = BTreeSet::new();
+    let mut pushed_keys = Vec::new();
+
+    if !dry_run {
+        fs::create_dir_all(sessions_dir)?;
+    }
+
+    for s in sessions.iter().filter(|s| !s.is_remote && s.shared) {
+        let slug = session_dir_slug(&s.agent, &s.id);
+        let Some(msg_path) = s.messages_path.as_deref() else {
+            continue;
+        };
+        let Ok(raw_bytes) = fs::read_to_string(msg_path) else {
+            continue;
+        };
+        let is_jsonl = msg_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("jsonl"))
+            .unwrap_or(false);
+        let msg_filename = if is_jsonl {
+            "messages.jsonl"
+        } else {
+            "messages.json"
+        };
+
+        let (sanitized, stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
+        if !stats.blocked.is_empty() {
+            report
+                .blocked
+                .push(format!("{}:{} — {}", s.agent, s.id, stats.blocked));
+            continue;
+        }
+
+        report.redacted_total += stats.redacted;
+        report.omitted_blobs += stats.omitted_blobs;
+        report.trimmed_outputs += stats.trimmed_outputs;
+        allowed_slugs.insert(slug.clone());
+
+        if dry_run {
+            report.pushed_count += 1;
+            continue;
+        }
+
+        let target_dir = sessions_dir.join(&slug);
+        fs::create_dir_all(&target_dir)?;
+        atomic_write(&target_dir.join(msg_filename), &sanitized)?;
+
+        let fp = s
+            .env_fingerprint
+            .clone()
+            .unwrap_or_else(|| collect_env_fingerprint(host_id, &s.agent, &s.cwd));
+        let summary_text = if !s.summary.is_empty() {
+            s.summary.clone()
+        } else {
+            let msgs = crate::adapters::parse_messages_for_session(s);
+            heuristic_summary(s, &msgs)
+        };
+        let meta = SharedSessionMeta {
+            schema_version: 1,
+            id: s.id.clone(),
+            agent: s.agent.clone(),
+            host: host_id.to_string(),
+            raw_title: s.raw_title.clone(),
+            summary: summary_text,
+            tags: s.tags.clone(),
+            cwd: s.cwd.clone(),
+            model: s.model.clone(),
+            updated_at: s.updated_at.clone(),
+            mtime: s.mtime,
+            messages_file: msg_filename.to_string(),
+            touched_files: s.touched_files.clone(),
+            used_tools: s.used_tools.clone(),
+            env_fingerprint: fp,
+            lineage: s.lineage.clone(),
+            redaction: stats,
+        };
+        atomic_write(
+            &target_dir.join("meta.json"),
+            &(serde_json::to_string_pretty(&meta)? + "\n"),
+        )?;
+
+        report.pushed_count += 1;
+        pushed_keys.push((store_key(host_id, &s.agent, &s.id, false), s.mtime));
+    }
+
+    Ok(StagedResult {
+        allowed_slugs,
+        pushed_keys,
+    })
+}
+
+fn record_synced_mtimes(pushed_keys: Vec<(String, f64)>) {
+    let mut store = load_store();
+    for (k, mtime) in pushed_keys {
+        if let Some(entry) = store.get_mut(&k) {
+            entry.synced_mtime = mtime;
+        }
+    }
+    let _ = save_store(&store);
 }
 
 /// Mark or unmark a local session as opt-in shared in `~/.agx/summaries.json`.
@@ -286,8 +416,11 @@ pub fn mark_session_shared(session: &Session, shared: bool, host_id: &str) -> Re
     save_store(&store)
 }
 
-/// Pull latest `main` (and fetch all `host/*` branches) into `~/.agx/sync-repo`.
+/// Pull latest shared sessions from the configured backend (`local` folder or `git` repo).
 pub fn sync_pull(cfg: &AgxConfig) -> Result<String> {
+    if cfg.is_local_backend() {
+        return sync_pull_local(cfg);
+    }
     let repo_dir = ensure_sync_repo(cfg)?;
     let default_branch = if cfg.default_branch.trim().is_empty() {
         "main"
@@ -311,15 +444,108 @@ pub fn sync_pull(cfg: &AgxConfig) -> Result<String> {
         let _ = run_git(&repo_dir, &["checkout", default_branch]);
     }
     let host_id = sanitize_host_id(&cfg.host_name);
-    let remote_count = load_remote_shared_sessions(&host_id, &load_store()).len();
+    let remote_count = load_remote_shared_sessions_from(&repo_dir, &host_id, &load_store()).len();
     Ok(format!(
-        "Pulled {default_branch} ({remote_count} remote shared session(s) available)"
+        "[git] Pulled {default_branch} ({remote_count} remote shared session(s) available)"
     ))
 }
 
-/// Stage opt-in shared sessions with Pre-Push secret redaction, commit to permanent
-/// `host/<host_id>` branch, and `--no-ff` merge into `main` (never deleting `host/<host_id>`).
+fn sync_pull_local(cfg: &AgxConfig) -> Result<String> {
+    if cfg.local_sync_dir.trim().is_empty() {
+        return Err(anyhow!(
+            "Local sync directory not configured. Run: agx config --local-dir <path>"
+        ));
+    }
+    let root = cfg.active_sync_root();
+    fs::create_dir_all(root.join("hosts"))?;
+    let host_id = sanitize_host_id(&cfg.host_name);
+    let remote_count = load_remote_shared_sessions_from(&root, &host_id, &load_store()).len();
+    Ok(format!(
+        "[local] Refreshed {} ({remote_count} remote shared session(s) available)",
+        root.display()
+    ))
+}
+
+/// Push opt-in shared sessions with Pre-Push secret redaction to the active backend (`local` or `git`).
 pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
+    if cfg.is_local_backend() {
+        return sync_push_local(cfg, sessions, dry_run);
+    }
+    sync_push_git(cfg, sessions, dry_run)
+}
+
+fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
+    if cfg.local_sync_dir.trim().is_empty() {
+        return Err(anyhow!(
+            "Local sync directory not configured. Run: agx config --local-dir <path>"
+        ));
+    }
+    let root = cfg.active_sync_root();
+    let host_id = sanitize_host_id(&cfg.host_name);
+    let host_dir = root.join("hosts").join(&host_id);
+    let sessions_dir = host_dir.join("sessions");
+
+    let mut report = PushReport {
+        backend: "local".into(),
+        branch: format!("local:hosts/{host_id}"),
+        ..Default::default()
+    };
+
+    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
+
+    if dry_run {
+        report.message = format!(
+            "[local dry-run] Would sync {} shared session(s) to {} (redacted {} secret(s), omitted {} blob(s))",
+            report.pushed_count,
+            host_dir.display(),
+            report.redacted_total,
+            report.omitted_blobs
+        );
+        return Ok(report);
+    }
+
+    // Remove previously synced sessions that were unshared (native files untouched)
+    if let Ok(entries) = fs::read_dir(&sessions_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let slug = entry.file_name().to_string_lossy().to_string();
+            if !staged.allowed_slugs.contains(&slug) {
+                let _ = fs::remove_dir_all(&p);
+                report.unshared_removed += 1;
+            }
+        }
+    }
+
+    let host_meta = serde_json::json!({
+        "host_id": host_id,
+        "backend": "local",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "shared_count": staged.allowed_slugs.len(),
+        "updated_at": Utc::now().to_rfc3339(),
+    });
+    atomic_write(
+        &host_dir.join("host.json"),
+        &(serde_json::to_string_pretty(&host_meta)? + "\n"),
+    )?;
+
+    record_synced_mtimes(staged.pushed_keys);
+
+    report.message = format!(
+        "[local] Synced {} session(s) to {} ({} removed, redacted {} secret(s), omitted {} blob(s))",
+        report.pushed_count,
+        host_dir.display(),
+        report.unshared_removed,
+        report.redacted_total,
+        report.omitted_blobs
+    );
+    Ok(report)
+}
+
+fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
     let repo_dir = ensure_sync_repo(cfg)?;
     let host_id = sanitize_host_id(&cfg.host_name);
     let default_branch = if cfg.default_branch.trim().is_empty() {
@@ -331,96 +557,18 @@ pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
 
     let host_dir = repo_dir.join("hosts").join(&host_id);
     let sessions_dir = host_dir.join("sessions");
-    fs::create_dir_all(&sessions_dir)?;
 
     let mut report = PushReport {
+        backend: "git".into(),
         branch: host_branch.clone(),
         ..Default::default()
     };
 
-    let mut allowed_slugs = BTreeSet::new();
-    let mut pushed_keys: Vec<(String, f64)> = Vec::new();
-
-    for s in sessions.iter().filter(|s| !s.is_remote && s.shared) {
-        let slug = session_dir_slug(&s.agent, &s.id);
-        let Some(msg_path) = s.messages_path.as_deref() else {
-            continue;
-        };
-        let Ok(raw_bytes) = fs::read_to_string(msg_path) else {
-            continue;
-        };
-        let is_jsonl = msg_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("jsonl"))
-            .unwrap_or(false);
-        let msg_filename = if is_jsonl {
-            "messages.jsonl"
-        } else {
-            "messages.json"
-        };
-
-        let (sanitized, stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
-        if !stats.blocked.is_empty() {
-            report.blocked.push(format!("{}:{} — {}", s.agent, s.id, stats.blocked));
-            continue;
-        }
-
-        report.redacted_total += stats.redacted;
-        report.omitted_blobs += stats.omitted_blobs;
-        report.trimmed_outputs += stats.trimmed_outputs;
-        allowed_slugs.insert(slug.clone());
-
-        if dry_run {
-            report.pushed_count += 1;
-            continue;
-        }
-
-        let target_dir = sessions_dir.join(&slug);
-        fs::create_dir_all(&target_dir)?;
-        fs::write(target_dir.join(msg_filename), sanitized)?;
-
-        let fp = s
-            .env_fingerprint
-            .clone()
-            .unwrap_or_else(|| collect_env_fingerprint(&host_id, &s.agent, &s.cwd));
-        let summary_text = if !s.summary.is_empty() {
-            s.summary.clone()
-        } else {
-            let msgs = crate::adapters::parse_messages_for_session(s);
-            heuristic_summary(s, &msgs)
-        };
-        let meta = SharedSessionMeta {
-            schema_version: 1,
-            id: s.id.clone(),
-            agent: s.agent.clone(),
-            host: host_id.clone(),
-            raw_title: s.raw_title.clone(),
-            summary: summary_text,
-            tags: s.tags.clone(),
-            cwd: s.cwd.clone(),
-            model: s.model.clone(),
-            updated_at: s.updated_at.clone(),
-            mtime: s.mtime,
-            messages_file: msg_filename.to_string(),
-            touched_files: s.touched_files.clone(),
-            used_tools: s.used_tools.clone(),
-            env_fingerprint: fp,
-            lineage: s.lineage.clone(),
-            redaction: stats,
-        };
-        fs::write(
-            target_dir.join("meta.json"),
-            serde_json::to_string_pretty(&meta)? + "\n",
-        )?;
-
-        report.pushed_count += 1;
-        pushed_keys.push((store_key(&host_id, &s.agent, &s.id, false), s.mtime));
-    }
+    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
 
     if dry_run {
         report.message = format!(
-            "[dry-run] Would push {} shared session(s) on {} (redacted {} secret(s), omitted {} blob(s))",
+            "[git dry-run] Would push {} shared session(s) on {} (redacted {} secret(s), omitted {} blob(s))",
             report.pushed_count, host_branch, report.redacted_total, report.omitted_blobs
         );
         return Ok(report);
@@ -434,7 +582,7 @@ pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
                 continue;
             }
             let slug = entry.file_name().to_string_lossy().to_string();
-            if !allowed_slugs.contains(&slug) {
+            if !staged.allowed_slugs.contains(&slug) {
                 let rel = format!("hosts/{host_id}/sessions/{slug}");
                 let _ = run_git(&repo_dir, &["rm", "-r", "--cached", "--ignore-unmatch", &rel]);
                 let _ = fs::remove_dir_all(&p);
@@ -443,30 +591,29 @@ pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         }
     }
 
-    // Write per-host layered .gitignore allowlisting ONLY shared sessions
     let mut host_gi = String::from(
         "# Auto-generated by agx. Only explicitly shared sessions are allowlisted.\n\
          sessions/*\n",
     );
-    for slug in &allowed_slugs {
+    for slug in &staged.allowed_slugs {
         host_gi.push_str(&format!("!sessions/{slug}/\n!sessions/{slug}/**\n"));
     }
-    fs::write(host_dir.join(".gitignore"), host_gi)?;
+    atomic_write(&host_dir.join(".gitignore"), &host_gi)?;
 
     let host_meta = serde_json::json!({
         "host_id": host_id,
+        "backend": "git",
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "branch": host_branch,
-        "shared_count": allowed_slugs.len(),
+        "shared_count": staged.allowed_slugs.len(),
         "updated_at": Utc::now().to_rfc3339(),
     });
-    fs::write(
-        host_dir.join("host.json"),
-        serde_json::to_string_pretty(&host_meta)? + "\n",
+    atomic_write(
+        &host_dir.join("host.json"),
+        &(serde_json::to_string_pretty(&host_meta)? + "\n"),
     )?;
 
-    // Stage exclusively under hosts/<host_id>
     let host_rel = format!("hosts/{host_id}");
     run_git(&repo_dir, &["add", "-A", &host_rel])?;
 
@@ -519,7 +666,6 @@ pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         }
     }
 
-    // Leave working tree cleanly on main so remote sessions from all hosts are visible
     if !merged {
         let _ = run_git(&repo_dir, &["checkout", &host_branch]);
         return Err(anyhow!(
@@ -527,26 +673,28 @@ pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         ));
     }
 
-    // Record synced_mtime in ~/.agx/summaries.json
-    let mut store = load_store();
-    for (k, mtime) in pushed_keys {
-        if let Some(entry) = store.get_mut(&k) {
-            entry.synced_mtime = mtime;
-        }
-    }
-    let _ = save_store(&store);
+    record_synced_mtimes(staged.pushed_keys);
 
     report.message = format!(
-        "Pushed {} session(s) via {} -> {} (redacted {} secret(s), omitted {} blob(s))",
+        "[git] Pushed {} session(s) via {} -> {} (redacted {} secret(s), omitted {} blob(s))",
         report.pushed_count, host_branch, default_branch, report.redacted_total, report.omitted_blobs
     );
     Ok(report)
 }
 
-/// Discover shared sessions from OTHER hosts in `~/.agx/sync-repo/hosts/*/sessions/*/`.
+/// Discover shared sessions from OTHER hosts in the active sync root (`local` folder or `git` repo).
 pub fn load_remote_shared_sessions(current_host: &str, store: &SummaryStore) -> Vec<Session> {
+    let cfg = load_config();
+    load_remote_shared_sessions_from(&cfg.active_sync_root(), current_host, store)
+}
+
+pub fn load_remote_shared_sessions_from(
+    sync_root: &Path,
+    current_host: &str,
+    store: &SummaryStore,
+) -> Vec<Session> {
     let mut out = Vec::new();
-    let hosts_root = sync_repo_dir().join("hosts");
+    let hosts_root = sync_root.join("hosts");
     if !hosts_root.is_dir() {
         return out;
     }
@@ -623,13 +771,28 @@ pub fn load_remote_shared_sessions(current_host: &str, store: &SummaryStore) -> 
 
 pub fn sync_status(cfg: &AgxConfig, sessions: &[Session]) -> SyncStatusInfo {
     let host_id = sanitize_host_id(&cfg.host_name);
+    let is_local = cfg.is_local_backend();
+    let root = cfg.active_sync_root();
     SyncStatusInfo {
-        configured: !cfg.repo.trim().is_empty(),
-        repo: cfg.repo.clone(),
+        backend: if is_local { "local".into() } else { "git".into() },
+        configured: cfg.is_sync_configured(),
+        target: if is_local {
+            cfg.local_sync_dir.clone()
+        } else {
+            cfg.repo.clone()
+        },
         host_name: host_id.clone(),
-        branch: format!("host/{host_id}"),
+        branch: if is_local {
+            format!("hosts/{host_id}")
+        } else {
+            format!("host/{host_id}")
+        },
         auto_sync: cfg.auto_sync,
-        repo_cloned: sync_repo_dir().join(".git").exists(),
+        ready_locally: if is_local {
+            root.is_dir()
+        } else {
+            root.join(".git").exists()
+        },
         shared_local: sessions.iter().filter(|s| !s.is_remote && s.shared).count(),
         remote_sessions: sessions.iter().filter(|s| s.is_remote).count(),
     }

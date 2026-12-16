@@ -24,10 +24,10 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 
 - **Unified Multi-Agent Discovery**: Built-in read-only adapters for **Claude Code**, **Codex CLI**, **Cline CLI**, **Kiro**, and **Gemini CLI** (extensible via one `AgentAdapter` Rust trait).
 - **k9s-Style Ratatui TUI**: Instant startup, Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar, directory drill-down, bottom preview drawer, and full-screen Describe view.
-- **GitHub Opt-In Sync (Zero Merge Conflicts)**:
-  - Layered `.gitignore` tracks **only explicitly shared sessions** (never source code or private sessions).
-  - **One permanent branch per host** (`host/<host_id>`, never deleted) merged `--no-ff` into `main`.
-  - **Pre-Push Secret Redaction**: strips API keys, GitHub/AWS/GCP tokens, PEM keys, and giant tool blobs before pushing—never touching original local files.
+- **Pluggable Opt-In Sync (`local` folder & `git` cloud, Zero Conflicts)**:
+  - **Local / Cloud-Drive Folder (`--local-dir`)**: sync directly via iCloud Drive, Dropbox, OneDrive, Syncthing, NAS/SMB, or any local directory using atomic writes under `hosts/<host_id>/`.
+  - **Git Cloud Repo (`--repo`, GitHub/GitLab/Gitea)**: layered `.gitignore` tracks **only explicitly shared sessions** (never source code or private sessions), with **one permanent branch per host** (`host/<host_id>`, never deleted) merged `--no-ff` into `main`.
+  - **Pre-Push Secret Redaction**: runs on *every* sync backend (both `local` and `git`), stripping API keys, GitHub/AWS/GCP tokens, PEM keys, and giant tool blobs before writing—never touching original local files.
 - **Cross-Machine & Cross-Agent Handoff**:
   - Computes a privacy-safe **4-dimension `EnvDiff`** (`OS/Shell`, `Git Repo/Branch/Dirty`, `MCP Servers`, `Skills/Rules/Workflows`).
   - Renders an indexed read-only `transcript.md` + concise `handoff.md` with grounding rules and optional **`PreHandoff` compatibility hooks**.
@@ -74,19 +74,26 @@ cargo build --release
 # Launch k9s-style TUI across all local coding agents
 agx
 
-# List discovered sessions in plain text
-agx find --list
+# List discovered sessions in plain text or JSON
+agx find
+agx find --json
 
-# Configure private GitHub sync repository & host identity
-agx config set repo git@github.com:<user>/<private-agx-sync>.git
-agx config set host-name linux-dev-01
+# Option A: Sync via local / cloud-mounted folder (iCloud, Dropbox, OneDrive, Syncthing, NAS)
+agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
 
-# Pull / Push shared sessions
+# Option B: Sync via private Git repository (GitHub / GitLab / Gitea)
+agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
+
+# Switch active backend anytime
+agx config --backend local   # or --backend git
+
+# Share a session & Pull / Push
+agx share <session_id> --push
 agx pull
 agx push
 
 # Cross-Agent Handoff (e.g. Claude Code -> Codex CLI)
-agx handoff <session_id> --to codex
+agx handoff <session_id> --to codex --launch
 ```
 
 ---

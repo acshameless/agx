@@ -5,11 +5,20 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgxConfig {
+    /// Active sync backend: "git" (GitHub/GitLab/Gitea) or "local" (iCloud/Dropbox/OneDrive/Syncthing/NAS/folder)
+    #[serde(default = "default_sync_backend")]
+    pub sync_backend: String,
     pub repo: String,
+    #[serde(default)]
+    pub local_sync_dir: String,
     pub host_name: String,
     pub auto_sync: bool,
     pub default_branch: String,
     pub redact_secrets: bool,
+}
+
+fn default_sync_backend() -> String {
+    "git".into()
 }
 
 impl Default for AgxConfig {
@@ -18,13 +27,51 @@ impl Default for AgxConfig {
             .or_else(|_| std::env::var("COMPUTERNAME"))
             .unwrap_or_else(|_| "local-host".into());
         Self {
+            sync_backend: "git".into(),
             repo: String::new(),
+            local_sync_dir: String::new(),
             host_name: sanitize_host_id(&host),
             auto_sync: false,
             default_branch: "main".into(),
             redact_secrets: true,
         }
     }
+}
+
+impl AgxConfig {
+    pub fn is_local_backend(&self) -> bool {
+        self.sync_backend.eq_ignore_ascii_case("local")
+            || (self.repo.trim().is_empty() && !self.local_sync_dir.trim().is_empty())
+    }
+
+    pub fn is_sync_configured(&self) -> bool {
+        if self.is_local_backend() {
+            !self.local_sync_dir.trim().is_empty()
+        } else {
+            !self.repo.trim().is_empty()
+        }
+    }
+
+    pub fn active_sync_root(&self) -> PathBuf {
+        if self.is_local_backend() && !self.local_sync_dir.trim().is_empty() {
+            expand_tilde(self.local_sync_dir.trim())
+        } else {
+            sync_repo_dir()
+        }
+    }
+}
+
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    } else if raw == "~" {
+        if let Some(home) = dirs::home_dir() {
+            return home;
+        }
+    }
+    PathBuf::from(raw)
 }
 
 pub fn agx_dir() -> PathBuf {

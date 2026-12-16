@@ -274,7 +274,9 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     // Switch HOME -> home_a (linux-a)
     std::env::set_var("HOME", &home_a);
     let cfg_a = AgxConfig {
+        sync_backend: "git".into(),
         repo: bare_repo.to_string_lossy().into_owned(),
+        local_sync_dir: String::new(),
         host_name: "linux-a".into(),
         auto_sync: false,
         default_branch: "main".into(),
@@ -335,7 +337,9 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
 
     std::env::set_var("HOME", &home_b);
     let cfg_b = AgxConfig {
+        sync_backend: "git".into(),
         repo: bare_repo.to_string_lossy().into_owned(),
+        local_sync_dir: String::new(),
         host_name: "win-b".into(),
         auto_sync: false,
         default_branch: "main".into(),
@@ -410,9 +414,118 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
 }
 
 #[test]
+fn test_local_folder_sync_two_hosts_and_handoff() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let old_home = std::env::var("HOME").ok();
+
+    let shared_folder = temp_dir("local_cloud_drive");
+    let home_a = temp_dir("local_home_a");
+    let home_b = temp_dir("local_home_b");
+    let ws_b = temp_dir("local_ws_b");
+
+    seed_five_agent_fixtures(&home_a, "/home/dev/acme-demo");
+
+    // Host A uses local folder backend (e.g. Syncthing / iCloud / NAS)
+    std::env::set_var("HOME", &home_a);
+    let cfg_a = AgxConfig {
+        sync_backend: "local".into(),
+        repo: String::new(),
+        local_sync_dir: shared_folder.to_string_lossy().into_owned(),
+        host_name: "mac-a".into(),
+        auto_sync: false,
+        default_branch: "main".into(),
+        redact_secrets: true,
+    };
+    save_config(&cfg_a).unwrap();
+
+    let sessions_a = discover_all_sessions("mac-a", false, false);
+    let cc_session = sessions_a.iter().find(|s| s.id == "cc-001").unwrap().clone();
+    mark_session_shared(&cc_session, true, "mac-a").unwrap();
+
+    let sessions_a_shared = discover_all_sessions("mac-a", false, false);
+    let rep_a = sync_push(&cfg_a, &sessions_a_shared, false).unwrap();
+    assert_eq!(rep_a.backend, "local");
+    assert_eq!(rep_a.pushed_count, 1);
+    assert!(rep_a.redacted_total >= 1);
+
+    // Secret redacted in local shared folder; unshared sessions NOT written
+    let synced_msg = shared_folder.join("hosts/mac-a/sessions/claude-code__cc-001/messages.jsonl");
+    assert!(synced_msg.is_file());
+    let synced_text = fs::read_to_string(&synced_msg).unwrap();
+    assert!(!synced_text.contains("ghp_1234567890"));
+    assert!(synced_text.contains("[REDACTED:GITHUB_TOKEN:"));
+    assert!(!shared_folder.join("hosts/mac-a/sessions/codex__rollout-cx-001").exists());
+
+    // Host B points to the SAME local/mounted folder, pulls, sees mac-a's remote session, and hands off
+    fs::create_dir_all(home_b.join(".kiro/sessions")).unwrap();
+    fs::write(
+        home_b.join(".kiro/sessions/ki-local.json"),
+        serde_json::json!({
+            "id": "ki-local",
+            "cwd": "/home/dev/acme-demo",
+            "messages": [{"role": "user", "content": "Local folder sync from win-b"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    std::env::set_var("HOME", &home_b);
+    let cfg_b = AgxConfig {
+        sync_backend: "local".into(),
+        repo: String::new(),
+        local_sync_dir: shared_folder.to_string_lossy().into_owned(),
+        host_name: "win-b".into(),
+        auto_sync: false,
+        default_branch: "main".into(),
+        redact_secrets: true,
+    };
+    save_config(&cfg_b).unwrap();
+
+    let pull_msg = sync_pull(&cfg_b).unwrap();
+    assert!(pull_msg.contains("[local]") && pull_msg.contains("1 remote shared session"));
+
+    let sessions_b = discover_all_sessions("win-b", false, true);
+    let remote_cc = sessions_b
+        .iter()
+        .find(|s| s.is_remote && s.id == "cc-001")
+        .expect("win-b should discover mac-a session from local sync folder")
+        .clone();
+    assert_eq!(remote_cc.sync_state, SyncState::Remote);
+
+    let pack = generate_handoff_pack(&remote_cc, "win-b", "codex", &ws_b.to_string_lossy()).unwrap();
+    assert!(pack.handoff_md_path.is_file());
+
+    // Host B pushes its own session -> both hosts coexist cleanly under hosts/mac-a and hosts/win-b
+    let ki_b = sessions_b.iter().find(|s| !s.is_remote && s.id == "ki-local").unwrap();
+    mark_session_shared(ki_b, true, "win-b").unwrap();
+    let rep_b = sync_push(&cfg_b, &discover_all_sessions("win-b", false, true), false).unwrap();
+    assert_eq!(rep_b.pushed_count, 1);
+    assert!(shared_folder.join("hosts/mac-a/host.json").is_file());
+    assert!(shared_folder.join("hosts/win-b/host.json").is_file());
+
+    // Host A unshares cc-001 -> removed from local folder while native original stays intact
+    std::env::set_var("HOME", &home_a);
+    mark_session_shared(&cc_session, false, "mac-a").unwrap();
+    let rep_un = sync_push(&cfg_a, &discover_all_sessions("mac-a", false, true), false).unwrap();
+    assert_eq!(rep_un.unshared_removed, 1);
+    assert!(!synced_msg.exists());
+    assert!(home_a.join(".claude/projects/demo-proj/cc-001.jsonl").is_file());
+
+    if let Some(h) = old_home {
+        std::env::set_var("HOME", h);
+    }
+    let _ = fs::remove_dir_all(&shared_folder);
+    let _ = fs::remove_dir_all(&home_a);
+    let _ = fs::remove_dir_all(&home_b);
+    let _ = fs::remove_dir_all(&ws_b);
+}
+
+#[test]
 fn test_tui_testbackend_all_views_and_responsive_sizes() {
     let cfg = AgxConfig {
+        sync_backend: "git".into(),
         repo: "https://github.com/acme/agx-sync.git".into(),
+        local_sync_dir: String::new(),
         host_name: "mac-studio".into(),
         auto_sync: true,
         default_branch: "main".into(),

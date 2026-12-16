@@ -21,10 +21,10 @@
 
 - **多 Agent 统一纳管**：内置 **Claude Code**、**Codex CLI**、**Cline CLI**、**Kiro**、**Gemini CLI** 适配器，只需实现一个 `AgentAdapter` Trait 即可扩展新 Agent。
 - **k9s 风格 Ratatui 终端界面**：毫秒级启动、Vim 导航、`/` 实时过滤、`:` 命令栏、按目录钻取、实时预览抽屉与 `Handoff Pre-flight` 视图。
-- **GitHub 显式共享同步（零冲突）**：
-  - 分层 `.gitignore` 白名单：只同步显式标记为共享的会话，绝不混入业务源码或私密会话；
-  - **每主机一个永久分支 (`host/<host_id>`)**：永不删除，推送时 `--no-ff` 无冲突合并入 `main`；
-  - **Pre-Push 密钥脱敏**：推送副本自动替换 API Key / GitHub Token / PEM 私钥，绝不修改原件。
+- **可插拔显式共享同步（本地目录 + Git 云端，零冲突）**：
+  - **本地/网盘挂载目录同步 (`--local-dir`)**：直接支持 iCloud Drive、Dropbox、OneDrive、Syncthing、NAS/SMB 或任意本地目录，按 `hosts/<host_id>/` 隔离并原子写入，天然无冲突；
+  - **Git 云端仓库同步 (`--repo`，GitHub/GitLab/Gitea)**：分层 `.gitignore` 白名单仅同步显式共享会话，绝不混入业务源码或私密会话；**每主机一个永久分支 (`host/<host_id>`)** 永不删除，推送时 `--no-ff` 无冲突合并入 `main`；
+  - **全后端 Pre-Push 密钥脱敏**：无论推送到本地共享目录还是 Git 仓库，都会先对副本自动脱敏 API Key / GitHub Token / PEM 私钥，绝不修改原件。
 - **跨机器 & 跨 Agent Handoff**：
   - 自动生成四维隐私安全 **`EnvDiff`**（系统/Shell、Git 仓库/分支/脏文件、缺失且曾调用的 MCP、Skills/Rules/Workflows）；
   - 落盘结构化 `handoff.md` + 行号索引只读归档 `transcript.md`，支持自定义 **`PreHandoff` 兼容性预适配 Hook**，一键从任意源 Agent 交接给任意目标 Agent（如 `agx handoff <id> --to codex`）。
@@ -40,17 +40,24 @@ cargo build --release
 # 启动 k9s 风格多 Agent TUI
 agx
 
-# 纯文本列出所有已发现会话
-agx find --list
+# 纯文本或 JSON 列出所有已发现会话
+agx find
+agx find --json
 
-# 配置私有 GitHub 同步仓与本机名
-agx config set repo git@github.com:<user>/<private-agx-sync>.git
-agx config set host-name linux-dev-01
+# 方案 A：本地/网盘目录同步（iCloud / Dropbox / OneDrive / Syncthing / NAS）
+agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
 
-# 拉取 / 推送共享会话
+# 方案 B：Git 云端仓库同步（GitHub / GitLab / Gitea）
+agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
+
+# 随时在已配置的后端之间切换
+agx config --backend local   # 或 --backend git
+
+# 共享会话并拉取 / 推送
+agx share <session_id> --push
 agx pull
 agx push
 
 # 跨 Agent 交接（例如 Claude Code -> Codex）
-agx handoff <session_id> --to codex
+agx handoff <session_id> --to codex --launch
 ```

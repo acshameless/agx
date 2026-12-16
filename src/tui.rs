@@ -919,12 +919,18 @@ impl TuiApp {
             .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
             .split(area);
 
-        let sync_badge = if self.cfg.repo.trim().is_empty() {
+        let sync_badge = if !self.cfg.is_sync_configured() {
             Span::styled(" sync:off ", Style::default().fg(C_DIM))
-        } else if self.cfg.auto_sync {
-            Span::styled(" sync:auto ", Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD))
         } else {
-            Span::styled(" sync:ready ", Style::default().fg(C_CYAN))
+            let kind = if self.cfg.is_local_backend() { "local" } else { "git" };
+            if self.cfg.auto_sync {
+                Span::styled(
+                    format!(" sync:{kind}(auto) "),
+                    Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::styled(format!(" sync:{kind} "), Style::default().fg(C_CYAN))
+            }
         };
 
         let mut left_lines = vec![
