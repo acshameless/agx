@@ -10,11 +10,11 @@ use std::path::Path;
 pub struct GeminiAdapter;
 
 impl AgentAdapter for GeminiAdapter {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "gemini"
     }
 
-    fn display_name(&self) -> &'static str {
+    fn display_name(&self) -> &str {
         "Gemini"
     }
 
@@ -104,6 +104,11 @@ impl AgentAdapter for GeminiAdapter {
 
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>> {
         let raw = fs::read_to_string(path)?;
+        self.parse_messages_bytes(raw.as_bytes())
+    }
+
+    fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
+        let raw = String::from_utf8_lossy(bytes);
         let val: Value = serde_json::from_str(&raw)?;
         let mut out = Vec::new();
         if let Some(arr) = val.get("messages").and_then(|v| v.as_array()) {

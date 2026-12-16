@@ -3,7 +3,6 @@ use crate::model::{NormalizedMessage, Session, SyncState};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use regex::Regex;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -13,11 +12,11 @@ use std::path::Path;
 pub struct ClineAdapter;
 
 impl AgentAdapter for ClineAdapter {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "cline"
     }
 
-    fn display_name(&self) -> &'static str {
+    fn display_name(&self) -> &str {
         "Cline"
     }
 
@@ -107,6 +106,11 @@ impl AgentAdapter for ClineAdapter {
 
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>> {
         let raw = fs::read_to_string(path)?;
+        self.parse_messages_bytes(raw.as_bytes())
+    }
+
+    fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
+        let raw = String::from_utf8_lossy(bytes);
         let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Array(vec![]));
         let tag_re = Regex::new(r#"^\s*<user_input(?:\s+mode="([^"]*)")?\s*>([\s\S]*?)</user_input>\s*$"#).ok();
         let think_re = Regex::new(r"(?is)<thinking>[\s\S]*?</thinking>").ok();
@@ -176,7 +180,7 @@ fn read_sqlite_meta(db_path: &Path) -> HashMap<String, (String, String, String, 
     if !db_path.is_file() {
         return map;
     }
-    let Ok(conn) = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(conn) = super::declarative::open_sqlite_readonly(db_path) else {
         return map;
     };
     let Ok(mut stmt) = conn.prepare("SELECT sessionId, cwd, title, status, model FROM sessions") else {

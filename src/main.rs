@@ -1,24 +1,40 @@
-use agx::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
-use agx::config::{load_config, sanitize_host_id, save_config};
-use agx::env_diff::shorten_path;
+use agx::adapters::{
+    discover_all_sessions, find_adapter, heuristic_summary, parse_messages_for_session,
+};
+use agx::config::{handoffs_dir, load_config, sanitize_host_id, save_config};
+use agx::distill::{distill_multi_session, write_distilled_output};
+use agx::env_diff::{collect_env_fingerprint, compute_env_diff, shorten_path};
+use agx::fork::{checkout_branch, diff_refs, fork_session, list_branches, load_branch, ForkBranchMeta};
 use agx::handoff::{
     auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, init_pre_handoff_hook,
-    launch_handoff_interactive,
+    launch_handoff_interactive, render_indexed_transcript, run_pre_handoff_hook, HandoffPack,
 };
-use agx::model::Session;
-use agx::store::{load_store, save_store, store_key, CachedSessionMeta};
-use agx::sync::{mark_session_shared, sync_pull, sync_push, sync_status};
+use agx::hooks::{handle_hook_invocation, hook_snippet, hook_status, run_hook_worker};
+use agx::index::{SearchFilter, SearchIndex, SearchMode};
+use agx::mcp::{serve_stdio, sync_full_search_index, McpServerConfig};
+use agx::model::{EnvFingerprint, NormalizedMessage, Session, SyncState};
+use agx::schema::{
+    schema_value, session_to_canonical, validate_canonical_session, AGENT_SESSION_SCHEMA_V1,
+};
+use agx::store::{store_key, update_store, CachedSessionMeta};
+use agx::sync::{
+    mark_session_shared, mark_session_shared_with_range, parse_turn_range,
+    slice_messages_by_turn_range, sync_pull, sync_push, sync_status,
+};
 use agx::tui::{agent_badge_label, run_tui};
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "agx",
     version,
-    about = "Agent Session eXchange (agx) — k9s-style TUI & CLI for discovering, sharing, and handing off AI coding agent sessions across machines and agents"
+    about = "Agent Session eXchange (agx) — k9s-style TUI & CLI for discovering, searching, forking, distilling, encrypting, and handing off AI coding agent sessions"
 )]
 struct Cli {
     /// Optional shorthand: `.` for current workspace, or a keyword to open TUI pre-filtered
@@ -62,7 +78,7 @@ enum Commands {
         #[arg(long, default_value_t = 12)]
         limit: usize,
     },
-    /// View or update ~/.agx/config.json (supports Git, local/mounted folders, and AWS S3 / Cloudflare R2)
+    /// View or update ~/.agx/config.json (sync backends, E2EE, offline/HTTP distiller, auto-sync rules)
     Config {
         /// Sync backend: git | local | s3
         #[arg(long)]
@@ -97,10 +113,42 @@ enum Commands {
         branch: Option<String>,
         #[arg(long)]
         redact: Option<bool>,
+        /// Enable/disable client-side E2EE (XChaCha20-Poly1305 + Argon2id)
+        #[arg(long)]
+        e2ee: Option<bool>,
+        /// Optional path to E2EE key/passphrase file
+        #[arg(long)]
+        key_file: Option<String>,
+        /// Environment variable name holding E2EE passphrase
+        #[arg(long)]
+        passphrase_env: Option<String>,
+        /// Distiller mode: offline | http
+        #[arg(long)]
+        distiller_mode: Option<String>,
+        /// Optional HTTP distiller endpoint URL (used only when distiller_mode=http)
+        #[arg(long)]
+        distiller_endpoint: Option<String>,
+        /// Model name for HTTP distiller
+        #[arg(long)]
+        distiller_model: Option<String>,
+        /// Enable/disable rule-based hook auto-sync
+        #[arg(long)]
+        auto_sync_rules: Option<bool>,
+        /// Minimum turns required for rule-based auto-sync
+        #[arg(long)]
+        auto_sync_min_turns: Option<usize>,
+        /// Agent allowlist for rule-based auto-sync (repeatable; replaces list when passed)
+        #[arg(long = "auto-sync-agent")]
+        auto_sync_agents: Vec<String>,
+        /// Automatically mark matching sessions as shared on hook completion
+        #[arg(long)]
+        auto_share_on_match: Option<bool>,
     },
-    /// Mark a local session as opt-in shared (and push if --push or auto_sync)
+    /// Mark a local session as opt-in shared (optionally trimmed to --turns S..E, and push if --push or auto_sync)
     Share {
         session_id: String,
+        #[arg(long)]
+        turns: Option<String>,
         #[arg(long)]
         push: bool,
     },
@@ -110,9 +158,9 @@ enum Commands {
         #[arg(long)]
         push: bool,
     },
-    /// Pull latest shared sessions from the configured Git sync repository
+    /// Pull latest shared sessions from the configured sync repository
     Pull,
-    /// Push shared sessions (with Pre-Push secret redaction) to permanent host/<id> branch & main
+    /// Push shared sessions (with Pre-Push secret redaction & optional E2EE) to active backend
     Push {
         #[arg(long)]
         dry_run: bool,
@@ -126,12 +174,15 @@ enum Commands {
     /// Generate a Cross-Machine / Cross-Agent Handoff Pack (handoff.md + transcript.md)
     Handoff {
         session_id: String,
-        /// Target agent: claude-code | codex | cline | kiro | gemini
+        /// Target agent: claude-code | codex | cline | kiro | gemini | custom
         #[arg(long)]
         to: Option<String>,
         /// Target working directory (auto-matched by git repo_anchor if omitted)
         #[arg(long)]
         cwd: Option<String>,
+        /// Optional 1-based inclusive turn range (e.g. 2..6)
+        #[arg(long)]
+        turns: Option<String>,
         /// Launch target agent interactively after copying 2-line pointer prompt
         #[arg(long)]
         launch: bool,
@@ -142,14 +193,121 @@ enum Commands {
         #[arg(long)]
         export: bool,
     },
-    /// Manage agx compatibility hooks
+    /// Manage compatibility and lifecycle hooks (pre-handoff, claude-code, cline, codex, worker, snippet, status)
     Hook {
-        /// pre-handoff
+        /// pre-handoff | claude-code | cline | codex | worker | snippet | status
         kind: String,
-        /// init
-        #[arg(default_value = "init")]
-        action: String,
+        /// Hook action or agent name (e.g. init, stop, task-complete, notify, run, claude-code)
+        action: Option<String>,
+        /// Optional trailing argument (e.g. Codex notify JSON arg)
+        arg3: Option<String>,
+        /// Explicit JSON payload string
+        #[arg(long)]
+        payload: Option<String>,
+        /// Process hook synchronously instead of spawning background worker
+        #[arg(long)]
+        sync: bool,
+        /// Optional session ID hint
+        #[arg(long)]
+        session: Option<String>,
+        /// Optional workspace CWD hint
+        #[arg(long)]
+        cwd: Option<String>,
     },
+    /// Run agx as a local MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio
+    Mcp {
+        /// Default workspace directory for search_sessions and get_handoff
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Fork a session or branch from turn N into an isolated branch under ~/.agx/forks/
+    Fork {
+        session_or_branch: String,
+        #[arg(long = "from-turn")]
+        from_turn: usize,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        handoff: bool,
+    },
+    /// List forked branches stored under ~/.agx/forks/
+    Branches {
+        session_id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare reasoning, decisions, lessons, files, tools, and environment across two sessions/branches/@turn refs
+    Diff {
+        left_ref: String,
+        right_ref: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate/refresh a Handoff Pack for a forked branch (with optional --copy and --launch)
+    Checkout {
+        branch_name: String,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        copy: bool,
+        #[arg(long)]
+        launch: bool,
+    },
+    /// Build or refresh the offline SQLite FTS5 + semantic search index (~/.agx/index.db)
+    Index {
+        #[arg(long)]
+        force: bool,
+    },
+    /// Search sessions & branches completely offline (BM25 + local semantic hybrid fusion)
+    Search {
+        query: String,
+        /// hybrid | bm25 | semantic
+        #[arg(long, default_value = "hybrid")]
+        mode: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Distill one or more sessions into a reusable SKILL.md or operational RUNBOOK.md offline
+    Distill {
+        query: Option<String>,
+        /// Comma-separated session IDs or prefixes
+        #[arg(long)]
+        sessions: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        top: usize,
+        /// skill | runbook
+        #[arg(long, default_value = "skill")]
+        format: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Export a session (or --turns range) as schema-validated canonical JSON or Markdown
+    Export {
+        session_id: String,
+        #[arg(long)]
+        turns: Option<String>,
+        /// canonical | markdown
+        #[arg(long, default_value = "canonical")]
+        format: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Print the Open Agent Session JSON Schema v1 (Draft 2020-12)
+    Schema,
 }
 
 fn find_session<'a>(sessions: &'a [Session], query: &str) -> Result<&'a Session> {
@@ -167,6 +325,218 @@ fn find_session<'a>(sessions: &'a [Session], query: &str) -> Result<&'a Session>
             "Ambiguous session prefix `{query}` ({n} matches); specify full id or <agent>:<id>"
         )),
     }
+}
+
+fn branch_to_session(meta: &ForkBranchMeta) -> Session {
+    Session {
+        id: meta.branch_id.clone(),
+        agent: meta.target_agent.clone(),
+        host: meta.env_fingerprint.host.clone(),
+        is_remote: false,
+        shared: false,
+        sync_state: SyncState::Local,
+        raw_title: format!("[fork:{}] {}", meta.name, meta.root_session_id),
+        summary: meta.summary.clone(),
+        tags: vec![format!("branch:{}", meta.name)],
+        favorite: false,
+        cwd: meta.target_cwd.clone(),
+        status: "fork".into(),
+        model: meta.parent_agent.clone(),
+        updated_at: meta.updated_at.clone(),
+        mtime: 0.0,
+        messages_path: None,
+        touched_files: meta.touched_files.clone(),
+        used_tools: meta.used_tools.clone(),
+        env_fingerprint: Some(meta.env_fingerprint.clone()),
+        lineage: Some(meta.lineage.clone()),
+    }
+}
+
+fn resolve_session_or_branch(
+    sessions: &[Session],
+    query: &str,
+) -> Result<(Session, Vec<NormalizedMessage>)> {
+    if let Ok(s) = find_session(sessions, query) {
+        let msgs = parse_messages_for_session(s);
+        return Ok((s.clone(), msgs));
+    }
+    if let Ok((meta, msgs)) = load_branch(query) {
+        return Ok((branch_to_session(&meta), msgs));
+    }
+    Err(anyhow!("Session or branch not found: {query}"))
+}
+
+fn validate_and_slice_turns(
+    msgs: &[NormalizedMessage],
+    turns_spec: &str,
+) -> Result<(Vec<NormalizedMessage>, [usize; 2])> {
+    let (start, raw_end) = parse_turn_range(turns_spec)?;
+    let total = msgs.len();
+    if total == 0 {
+        return Err(anyhow!(
+            "Cannot select turn range `{turns_spec}`: session has 0 parsed messages"
+        ));
+    }
+    let eff_end = if raw_end == usize::MAX {
+        total
+    } else {
+        raw_end
+    };
+    if start > total || eff_end < start || eff_end > total {
+        return Err(anyhow!(
+            "Turn range {start}..{eff_end} out of bounds (session has {total} turns)"
+        ));
+    }
+    let sliced = slice_messages_by_turn_range(msgs, Some([start, eff_end]));
+    Ok((sliced, [start, eff_end]))
+}
+
+fn generate_sliced_handoff_pack(
+    session: &Session,
+    msgs: &[NormalizedMessage],
+    turn_range: [usize; 2],
+    target_host: &str,
+    target_agent: &str,
+    target_cwd: &str,
+) -> Result<HandoffPack> {
+    let src_fp: EnvFingerprint = session
+        .env_fingerprint
+        .clone()
+        .unwrap_or_else(|| EnvFingerprint {
+            host: session.host.clone(),
+            agent: session.agent.clone(),
+            cwd_display: session.cwd.clone(),
+            ..Default::default()
+        });
+    let dst_fp = collect_env_fingerprint(&sanitize_host_id(target_host), target_agent, target_cwd);
+    let diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
+    let hook_result = run_pre_handoff_hook(session, target_agent, target_cwd, &diff);
+
+    let out_dir = handoffs_dir().join(format!("{}__{}", session.agent, session.id));
+    fs::create_dir_all(&out_dir)?;
+    let transcript_md_path = out_dir.join("transcript.md");
+    let handoff_md_path = out_dir.join("handoff.md");
+    let latest_md_path = handoffs_dir().join("latest.md");
+
+    let transcript_md = render_indexed_transcript(session, msgs);
+    fs::write(&transcript_md_path, &transcript_md)?;
+
+    let summary = if !session.summary.is_empty() {
+        session.summary.clone()
+    } else {
+        heuristic_summary(session, msgs)
+    };
+
+    let mut md = String::new();
+    md.push_str("# agx Session Handoff Pack\n\n");
+    md.push_str(&format!(
+        "- **Source**: `{}` on `{}` (`{}`)\n",
+        session.agent, session.host, session.id
+    ));
+    md.push_str(&format!(
+        "- **Turn Range**: `{}..={}`\n",
+        turn_range[0], turn_range[1]
+    ));
+    md.push_str(&format!(
+        "- **Target**: `{target_agent}` on `{}` (`{target_cwd}`)\n",
+        dst_fp.host
+    ));
+    md.push_str(&format!("- **Generated**: `{}`\n", Utc::now().to_rfc3339()));
+    md.push_str(&format!(
+        "- **Full Indexed Transcript**: `{}`\n\n",
+        transcript_md_path.display()
+    ));
+
+    md.push_str("## 1. Summary & Context\n\n");
+    md.push_str(&format!("{summary}\n\n"));
+    if !session.touched_files.is_empty() {
+        md.push_str(&format!(
+            "- **Touched Files**: `{}`\n",
+            session.touched_files.join("`, `")
+        ));
+    }
+    if !session.used_tools.is_empty() {
+        md.push_str(&format!(
+            "- **Tools Used in Source**: `{}`\n",
+            session.used_tools.join("`, `")
+        ));
+    }
+    md.push('\n');
+
+    md.push_str("## 2. Environment Compatibility Diff\n\n");
+    if diff.critical.is_empty() && diff.warn.is_empty() && diff.info.is_empty() {
+        md.push_str("- Environments match closely (no critical/warn differences detected).\n\n");
+    } else {
+        for c in &diff.critical {
+            md.push_str(&format!("- **[CRITICAL]** {c}\n"));
+        }
+        for w in &diff.warn {
+            md.push_str(&format!("- **[WARN]** {w}\n"));
+        }
+        for i in &diff.info {
+            md.push_str(&format!("- **[INFO]** {i}\n"));
+        }
+        md.push('\n');
+    }
+
+    if hook_result.ran {
+        md.push_str("## 3. PreHandoff Hook Output\n\n");
+        md.push_str(&format!("- **Exit Code**: `{}`\n", hook_result.exit_code));
+        if !hook_result.stdout.is_empty() {
+            md.push_str(&format!("```\n{}\n```\n", hook_result.stdout));
+        }
+        if !hook_result.stderr.is_empty() {
+            md.push_str(&format!("Stderr:\n```\n{}\n```\n", hook_result.stderr));
+        }
+        md.push('\n');
+    }
+
+    md.push_str("## 4. Recent Conversation Tail\n\n");
+    let tail_start = msgs.len().saturating_sub(6);
+    for (idx, m) in msgs.iter().enumerate().skip(tail_start) {
+        let preview: String = m.text.trim().chars().take(420).collect();
+        md.push_str(&format!(
+            "- **Turn {} ({})**: {}\n",
+            turn_range[0] + idx,
+            m.role,
+            preview.replace('\n', " ")
+        ));
+    }
+    md.push_str("\n## 5. Instructions for Target Agent\n\n");
+    md.push_str(
+        "1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n",
+    );
+    md.push_str(
+        "2. Verify current local files on disk (git commit or uncommitted edits may have drifted).\n",
+    );
+    md.push_str(&format!(
+        "3. Read `{}` only for specific turns you need (use the Turn Index table at the top).\n",
+        transcript_md_path.display()
+    ));
+
+    fs::write(&handoff_md_path, &md)?;
+    fs::write(&latest_md_path, &md)?;
+
+    let pointer_prompt = format!(
+        "Please read `{}` to continue the handed-off {} session ({}, turns {}..={}).\n\
+         Check the Environment Compatibility Diff first, then ask or proceed with next steps.",
+        handoff_md_path.display(),
+        session.agent,
+        session.id,
+        turn_range[0],
+        turn_range[1]
+    );
+
+    Ok(HandoffPack {
+        handoff_md_path,
+        transcript_md_path,
+        latest_md_path,
+        target_agent: target_agent.to_string(),
+        target_cwd: target_cwd.to_string(),
+        diff,
+        hook_result,
+        pointer_prompt,
+    })
 }
 
 fn main() -> Result<()> {
@@ -288,18 +658,20 @@ fn main() -> Result<()> {
         } => {
             let sessions = discover_all_sessions(&host_id, false, true);
             let s = find_session(&sessions, &session_id)?;
-            let mut store = load_store();
             let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
-            let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
-            entry.summary = summary.clone();
-            if !tags.is_empty() {
-                entry.tags = tags;
-            }
-            entry.source = "manual".into();
-            entry.cwd = s.cwd.clone();
-            entry.mtime = s.mtime;
-            entry.updated_at = Utc::now().to_rfc3339();
-            save_store(&store)?;
+            let s_cwd = s.cwd.clone();
+            let s_mtime = s.mtime;
+            update_store(|store| {
+                let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+                entry.summary = summary.clone();
+                if !tags.is_empty() {
+                    entry.tags = tags;
+                }
+                entry.source = "manual".into();
+                entry.cwd = s_cwd;
+                entry.mtime = s_mtime;
+                entry.updated_at = Utc::now().to_rfc3339();
+            })?;
             println!("Updated {}:{} -> {}", s.agent, s.id, summary);
         }
         Commands::Preview { session_id, limit } => {
@@ -332,6 +704,16 @@ fn main() -> Result<()> {
             host_name,
             branch,
             redact,
+            e2ee,
+            key_file,
+            passphrase_env,
+            distiller_mode,
+            distiller_endpoint,
+            distiller_model,
+            auto_sync_rules,
+            auto_sync_min_turns,
+            auto_sync_agents,
+            auto_share_on_match,
         } => {
             let mut changed = false;
             if let Some(r) = repo {
@@ -381,7 +763,9 @@ fn main() -> Result<()> {
             if let Some(b) = backend {
                 let bl = b.to_lowercase();
                 if bl != "git" && bl != "local" && bl != "s3" {
-                    return Err(anyhow!("Invalid backend `{b}` (choose `git`, `local`, or `s3`)"));
+                    return Err(anyhow!(
+                        "Invalid backend `{b}` (choose `git`, `local`, or `s3`)"
+                    ));
                 }
                 cfg.sync_backend = bl;
                 changed = true;
@@ -398,21 +782,83 @@ fn main() -> Result<()> {
                 cfg.redact_secrets = rd;
                 changed = true;
             }
+            if let Some(en) = e2ee {
+                cfg.e2ee.enabled = en;
+                changed = true;
+            }
+            if let Some(kf) = key_file {
+                cfg.e2ee.key_file = kf;
+                changed = true;
+            }
+            if let Some(pe) = passphrase_env {
+                cfg.e2ee.passphrase_env = pe;
+                changed = true;
+            }
+            if let Some(dm) = distiller_mode {
+                let dml = dm.trim().to_ascii_lowercase();
+                if dml != "offline" && dml != "http" {
+                    return Err(anyhow!(
+                        "Invalid distiller mode `{dm}` (choose `offline` or `http`)"
+                    ));
+                }
+                cfg.distiller.mode = dml;
+                changed = true;
+            }
+            if let Some(de) = distiller_endpoint {
+                cfg.distiller.endpoint = de;
+                changed = true;
+            }
+            if let Some(dmod) = distiller_model {
+                cfg.distiller.model = dmod;
+                changed = true;
+            }
+            if let Some(asr) = auto_sync_rules {
+                cfg.auto_sync_rules.enabled = asr;
+                changed = true;
+            }
+            if let Some(mt) = auto_sync_min_turns {
+                cfg.auto_sync_rules.min_turns = mt;
+                changed = true;
+            }
+            if !auto_sync_agents.is_empty() {
+                cfg.auto_sync_rules.agents = auto_sync_agents;
+                changed = true;
+            }
+            if let Some(asm) = auto_share_on_match {
+                cfg.auto_sync_rules.auto_share_on_match = asm;
+                changed = true;
+            }
             if changed {
                 save_config(&cfg)?;
             }
-            // Redact secret key when displaying config to stdout
-            let mut safe_view = cfg.clone();
-            if !safe_view.s3_secret_access_key.is_empty() {
-                safe_view.s3_secret_access_key = "[REDACTED]".into();
-            }
+            let safe_view = cfg.redacted_view();
             println!("{}", serde_json::to_string_pretty(&safe_view)?);
         }
-        Commands::Share { session_id, push } => {
+        Commands::Share {
+            session_id,
+            turns,
+            push,
+        } => {
             let sessions = discover_all_sessions(&host_id, false, true);
             let s = find_session(&sessions, &session_id)?.clone();
-            mark_session_shared(&s, true, &host_id)?;
-            println!("Marked {}:{} as SHARED.", s.agent, s.id);
+            if let Some(t) = turns {
+                let (start, end) = parse_turn_range(&t)?;
+                mark_session_shared_with_range(&s, true, &host_id, Some([start, end]))?;
+                println!(
+                    "Marked {}:{} as SHARED (turns {}..={}).",
+                    s.agent,
+                    s.id,
+                    start,
+                    if end == usize::MAX {
+                        "end".to_string()
+                    } else {
+                        end.to_string()
+                    }
+                );
+            } else {
+                mark_session_shared(&s, true, &host_id)?;
+                println!("Marked {}:{} as SHARED.", s.agent, s.id);
+            }
             if push || cfg.auto_sync {
                 let refreshed = discover_all_sessions(&host_id, false, true);
                 let rep = sync_push(&cfg, &refreshed, false)?;
@@ -423,7 +869,10 @@ fn main() -> Result<()> {
             let sessions = discover_all_sessions(&host_id, false, true);
             let s = find_session(&sessions, &session_id)?.clone();
             mark_session_shared(&s, false, &host_id)?;
-            println!("Unmarked {}:{} from shared set (original file preserved).", s.agent, s.id);
+            println!(
+                "Unmarked {}:{} from shared set (original file preserved).",
+                s.agent, s.id
+            );
             if push || cfg.auto_sync {
                 let refreshed = discover_all_sessions(&host_id, false, true);
                 let rep = sync_push(&cfg, &refreshed, false)?;
@@ -458,7 +907,14 @@ fn main() -> Result<()> {
                 let st = sync_status(&cfg, &sessions);
                 println!("Backend:         {}", st.backend);
                 println!("Configured:      {}", st.configured);
-                println!("Target:          {}", if st.target.is_empty() { "(none)" } else { &st.target });
+                println!(
+                    "Target:          {}",
+                    if st.target.is_empty() {
+                        "(none)"
+                    } else {
+                        &st.target
+                    }
+                );
                 println!("Host / Scope:    {} ({})", st.host_name, st.branch);
                 println!("Auto-Sync:       {}", st.auto_sync);
                 println!("Ready Locally:   {}", st.ready_locally);
@@ -470,6 +926,7 @@ fn main() -> Result<()> {
             session_id,
             to,
             cwd,
+            turns,
             launch,
             copy,
             export: _,
@@ -479,14 +936,27 @@ fn main() -> Result<()> {
             let target_agent = to.unwrap_or_else(|| s.agent.clone());
             if find_adapter(&target_agent).is_none() {
                 return Err(anyhow!(
-                    "Unsupported target agent `{target_agent}` (choose: claude-code, codex, cline, kiro, gemini)"
+                    "Unsupported target agent `{target_agent}` (choose: claude-code, codex, cline, kiro, gemini, or configured custom adapter)"
                 ));
             }
             let fallback_cwd = std::env::current_dir()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let target_cwd = cwd.unwrap_or_else(|| auto_match_local_cwd(&s, &fallback_cwd));
-            let pack = generate_handoff_pack(&s, &host_id, &target_agent, &target_cwd)?;
+            let pack = if let Some(t) = turns {
+                let all_msgs = parse_messages_for_session(&s);
+                let (sliced, range) = validate_and_slice_turns(&all_msgs, &t)?;
+                generate_sliced_handoff_pack(
+                    &s,
+                    &sliced,
+                    range,
+                    &host_id,
+                    &target_agent,
+                    &target_cwd,
+                )?
+            } else {
+                generate_handoff_pack(&s, &host_id, &target_agent, &target_cwd)?
+            };
             println!("Handoff Pack: {}", pack.handoff_md_path.display());
             println!("Transcript:   {}", pack.transcript_md_path.display());
             println!("Target Agent: {}", pack.target_agent);
@@ -505,13 +975,386 @@ fn main() -> Result<()> {
                 launch_handoff_interactive(&pack)?;
             }
         }
-        Commands::Hook { kind, action } => {
-            if kind == "pre-handoff" && action == "init" {
-                let path = init_pre_handoff_hook()?;
-                println!("Created PreHandoff hook template at: {}", path.display());
-            } else {
-                return Err(anyhow!("Usage: agx hook pre-handoff init"));
+        Commands::Hook {
+            kind,
+            action,
+            arg3,
+            payload,
+            sync,
+            session,
+            cwd,
+        } => {
+            let kind_low = kind.trim().to_ascii_lowercase();
+            match kind_low.as_str() {
+                "pre-handoff" => {
+                    let act = action.as_deref().unwrap_or("init");
+                    if act == "init" {
+                        let path = init_pre_handoff_hook()?;
+                        println!("Created PreHandoff hook template at: {}", path.display());
+                    } else {
+                        return Err(anyhow!("Usage: agx hook pre-handoff init"));
+                    }
+                }
+                "worker" => {
+                    let act = action.as_deref().unwrap_or("run");
+                    if act.eq_ignore_ascii_case("run") {
+                        let count = run_hook_worker(&cfg)?;
+                        println!("Processed {count} queued hook event(s).");
+                    } else {
+                        return Err(anyhow!("Usage: agx hook worker run"));
+                    }
+                }
+                "snippet" => {
+                    let agent = action
+                        .or(arg3)
+                        .ok_or_else(|| anyhow!("Usage: agx hook snippet <claude-code|cline|codex>"))?;
+                    println!("{}", hook_snippet(&agent)?);
+                }
+                "status" => {
+                    print!("{}", hook_status(&cfg)?);
+                }
+                "claude-code" | "claude" | "cline" | "codex" => {
+                    let raw_payload = if let Some(p) = payload {
+                        Some(p)
+                    } else if let Some(a3) = arg3 {
+                        Some(a3)
+                    } else if !std::io::stdin().is_terminal() {
+                        let mut buf = String::new();
+                        std::io::stdin().read_to_string(&mut buf)?;
+                        if buf.trim().is_empty() {
+                            None
+                        } else {
+                            Some(buf)
+                        }
+                    } else {
+                        None
+                    };
+                    let res = handle_hook_invocation(
+                        &cfg,
+                        &kind,
+                        action.as_deref(),
+                        raw_payload.as_deref(),
+                        sync,
+                        session.as_deref(),
+                        cwd.as_deref(),
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
+                _ => {
+                    return Err(anyhow!(
+                        "Unsupported hook kind `{kind}` (expected: pre-handoff, claude-code, cline, codex, worker, snippet, status)"
+                    ));
+                }
             }
+        }
+        Commands::Mcp { workspace } => {
+            serve_stdio(McpServerConfig { workspace })?;
+        }
+        Commands::Fork {
+            session_or_branch,
+            from_turn,
+            name,
+            to,
+            cwd,
+            handoff,
+        } => {
+            if let Some(ref target_agent) = to {
+                if find_adapter(target_agent).is_none() {
+                    return Err(anyhow!(
+                        "Unsupported target agent `{target_agent}`"
+                    ));
+                }
+            }
+            let meta = fork_session(
+                &session_or_branch,
+                from_turn,
+                &name,
+                to.as_deref(),
+                cwd.as_deref(),
+                handoff,
+            )?;
+            println!("Forked Branch: {}", meta.branch_id);
+            println!("Name:          {}", meta.name);
+            println!("Root Session:  {}", meta.root_session_id);
+            println!("Fork Turn:     {}", meta.fork_turn);
+            println!("Target Agent:  {}", meta.target_agent);
+            println!("Target CWD:    {}", meta.target_cwd);
+            println!("Turns:         {}", meta.turn_count);
+        }
+        Commands::Branches { session_id, json } => {
+            let branches = list_branches(session_id.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&branches)?);
+            } else if branches.is_empty() {
+                println!("No forked branches found under ~/.agx/forks/.");
+            } else {
+                println!(
+                    "{:<28} {:<16} {:<18} {:<5} {:<12} {:<6} {}",
+                    "BRANCH_ID", "NAME", "PARENT", "TURN", "TARGET", "TURNS", "UPDATED"
+                );
+                for b in branches {
+                    let bid: String = b.branch_id.chars().take(26).collect();
+                    let name: String = b.name.chars().take(14).collect();
+                    let parent: String = b.parent_id.chars().take(16).collect();
+                    println!(
+                        "{:<28} {:<16} {:<18} {:<5} {:<12} {:<6} {}",
+                        bid, name, parent, b.fork_turn, b.target_agent, b.turn_count, b.updated_at
+                    );
+                }
+            }
+        }
+        Commands::Diff {
+            left_ref,
+            right_ref,
+            json,
+        } => {
+            let diff = diff_refs(&left_ref, &right_ref)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&diff)?);
+            } else {
+                println!("Diff: {} vs {}", diff.left_label, diff.right_label);
+                println!(
+                    "Turns: left={}, right={}, common_prefix={}",
+                    diff.left_total_turns, diff.right_total_turns, diff.common_prefix_turns
+                );
+                if !diff.left_divergent_turns.is_empty() {
+                    println!("\n--- Left Divergent Turns ({}) ---", diff.left_divergent_turns.len());
+                    for (t, m) in &diff.left_divergent_turns {
+                        let snippet: String = m.text.trim().replace('\n', " ").chars().take(120).collect();
+                        println!("  [Turn {t} · {}] {snippet}", m.role);
+                    }
+                }
+                if !diff.right_divergent_turns.is_empty() {
+                    println!("\n+++ Right Divergent Turns ({}) +++", diff.right_divergent_turns.len());
+                    for (t, m) in &diff.right_divergent_turns {
+                        let snippet: String = m.text.trim().replace('\n', " ").chars().take(120).collect();
+                        println!("  [Turn {t} · {}] {snippet}", m.role);
+                    }
+                }
+                if !diff.decisions_added_left.is_empty() || !diff.decisions_added_right.is_empty() {
+                    println!("\nDecisions Diff:");
+                    for d in &diff.decisions_added_left {
+                        println!("  - {d}");
+                    }
+                    for d in &diff.decisions_added_right {
+                        println!("  + {d}");
+                    }
+                }
+                if !diff.lessons_added_left.is_empty() || !diff.lessons_added_right.is_empty() {
+                    println!("\nLessons Diff:");
+                    for l in &diff.lessons_added_left {
+                        println!("  - {l}");
+                    }
+                    for l in &diff.lessons_added_right {
+                        println!("  + {l}");
+                    }
+                }
+                if !diff.files_only_left.is_empty() || !diff.files_only_right.is_empty() {
+                    println!("\nTouched Files Diff:");
+                    for f in &diff.files_only_left {
+                        println!("  - {f}");
+                    }
+                    for f in &diff.files_only_right {
+                        println!("  + {f}");
+                    }
+                }
+                if !diff.tools_only_left.is_empty() || !diff.tools_only_right.is_empty() {
+                    println!("\nUsed Tools Diff:");
+                    for t in &diff.tools_only_left {
+                        println!("  - {t}");
+                    }
+                    for t in &diff.tools_only_right {
+                        println!("  + {t}");
+                    }
+                }
+                println!(
+                    "\nEnv Diff: {} critical, {} warn, {} info",
+                    diff.env_diff.critical.len(),
+                    diff.env_diff.warn.len(),
+                    diff.env_diff.info.len()
+                );
+            }
+        }
+        Commands::Checkout {
+            branch_name,
+            to,
+            cwd,
+            copy,
+            launch,
+        } => {
+            if let Some(ref target_agent) = to {
+                if find_adapter(target_agent).is_none() {
+                    return Err(anyhow!("Unsupported target agent `{target_agent}`"));
+                }
+            }
+            let pack = checkout_branch(&branch_name, to.as_deref(), cwd.as_deref())?;
+            println!("Handoff Pack: {}", pack.handoff_md_path.display());
+            println!("Transcript:   {}", pack.transcript_md_path.display());
+            println!("Target Agent: {}", pack.target_agent);
+            println!("Target CWD:   {}", pack.target_cwd);
+            if copy {
+                let how = copy_to_clipboard(&pack.pointer_prompt)?;
+                println!("Clipboard:    {how}");
+            }
+            if launch {
+                launch_handoff_interactive(&pack)?;
+            }
+        }
+        Commands::Index { force } => {
+            let idx = SearchIndex::open_default()?;
+            let updated = sync_full_search_index(&idx, &host_id, true, force)?;
+            let total = idx.doc_count()?;
+            println!("Indexed {updated} updated document(s) ({total} total in index).");
+        }
+        Commands::Search {
+            query,
+            mode,
+            agent,
+            cwd,
+            limit,
+            json,
+        } => {
+            let parsed_mode: SearchMode = mode.parse()?;
+            let idx = SearchIndex::open_default()?;
+            let _ = sync_full_search_index(&idx, &host_id, true, false)?;
+            let filter = SearchFilter {
+                agent,
+                cwd,
+                include_remote: true,
+                include_forks: true,
+            };
+            let hits = idx.search(&query, parsed_mode, &filter, limit)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&hits)?);
+            } else if hits.is_empty() {
+                println!("No matching sessions found.");
+            } else {
+                println!(
+                    "{:<6} {:<11} {:<14} {:<38} {:<22} {}",
+                    "SCORE", "AGENT", "HOST", "SUMMARY", "WORKSPACE", "ID"
+                );
+                for h in hits {
+                    let title = if !h.summary.is_empty() {
+                        &h.summary
+                    } else {
+                        &h.raw_title
+                    };
+                    let title_short: String = title.chars().take(36).collect();
+                    let ws_short: String = shorten_path(&h.cwd).chars().take(20).collect();
+                    println!(
+                        "{:<6.3} {:<11} {:<14} {:<38} {:<22} {}",
+                        h.score,
+                        agent_badge_label(&h.agent),
+                        h.host,
+                        title_short,
+                        ws_short,
+                        h.id
+                    );
+                }
+            }
+        }
+        Commands::Distill {
+            query,
+            sessions,
+            top,
+            format,
+            name,
+            output,
+        } => {
+            let fmt_low = format.trim().to_ascii_lowercase();
+            if fmt_low != "skill" && fmt_low != "runbook" {
+                return Err(anyhow!(
+                    "Invalid distill format `{format}` (choose `skill` or `runbook`)"
+                ));
+            }
+            let discovered = discover_all_sessions(&host_id, false, true);
+            let mut selected: Vec<(Session, Vec<NormalizedMessage>)> = Vec::new();
+
+            if let Some(sess_arg) = sessions {
+                for raw_id in sess_arg.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    selected.push(resolve_session_or_branch(&discovered, raw_id)?);
+                }
+            } else if let Some(ref q) = query {
+                let idx = SearchIndex::open_default()?;
+                let _ = sync_full_search_index(&idx, &host_id, true, false)?;
+                let hits = idx.search(
+                    q,
+                    SearchMode::Hybrid,
+                    &SearchFilter::default(),
+                    top.max(1),
+                )?;
+                for h in hits {
+                    if h.is_fork {
+                        if let Ok((meta, msgs)) = load_branch(&h.id) {
+                            selected.push((branch_to_session(&meta), msgs));
+                        }
+                    } else if let Ok(pair) = resolve_session_or_branch(&discovered, &h.id) {
+                        selected.push(pair);
+                    }
+                }
+            } else {
+                return Err(anyhow!(
+                    "Provide a search <query> or --sessions <id1,id2,...> to distill"
+                ));
+            }
+
+            if selected.is_empty() {
+                return Err(anyhow!("No matching sessions found to distill"));
+            }
+
+            let knowledge = distill_multi_session(
+                &cfg,
+                query.as_deref().unwrap_or(""),
+                name.as_deref(),
+                &selected,
+            );
+            let out_path = write_distilled_output(&knowledge, &fmt_low, output.as_deref())?;
+            println!("Distilled {} session(s) -> {}", selected.len(), out_path.display());
+        }
+        Commands::Export {
+            session_id,
+            turns,
+            format,
+            output,
+        } => {
+            let fmt_low = format.trim().to_ascii_lowercase();
+            if fmt_low != "canonical" && fmt_low != "markdown" {
+                return Err(anyhow!(
+                    "Invalid export format `{format}` (choose `canonical` or `markdown`)"
+                ));
+            }
+            let discovered = discover_all_sessions(&host_id, true, true);
+            let (s, all_msgs) = resolve_session_or_branch(&discovered, &session_id)?;
+            let (sliced_msgs, range_opt) = if let Some(t) = turns {
+                let (sl, rng) = validate_and_slice_turns(&all_msgs, &t)?;
+                (sl, Some(rng))
+            } else {
+                (all_msgs, None)
+            };
+
+            let rendered = if fmt_low == "canonical" {
+                let canonical = session_to_canonical(&s, &sliced_msgs, range_opt);
+                let val = serde_json::to_value(&canonical)?;
+                validate_canonical_session(&schema_value(), &val)?;
+                serde_json::to_string_pretty(&canonical)? + "\n"
+            } else {
+                render_indexed_transcript(&s, &sliced_msgs)
+            };
+
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&out_path, &rendered)?;
+                println!("Exported ({fmt_low}) -> {}", out_path.display());
+            } else {
+                print!("{rendered}");
+            }
+        }
+        Commands::Schema => {
+            print!("{AGENT_SESSION_SCHEMA_V1}");
         }
     }
     Ok(())

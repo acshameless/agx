@@ -1,0 +1,26 @@
+# Reference Declarative Adapter for Windsurf / Codeium Cascade
+# Copy to ~/.agx/adapters/windsurf.toml and customize discovery_roots as needed.
+
+kind = "declarative"
+id = "windsurf"
+display_name = "Windsurf"
+discovery_roots = [
+  "~/.codeium/windsurf/cascade",
+  "~/.windsurf/sessions"
+]
+file_extensions = ["json"]
+format = "json_object"
+
+id_pointer = "/id"
+cwd_pointer = "/workspacePath"
+title_pointer = "/title"
+model_pointer = "/model"
+messages_pointer = "/messages"
+role_field = "role"
+text_field = "content"
+tools_field = "toolCalls"
+
+user_roles = ["user", "human"]
+assistant_roles = ["assistant", "cascade", "model"]
+resume_command = ["windsurf", "{cwd}"]
+launch_command = ["windsurf"]

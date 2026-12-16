@@ -1,10 +1,17 @@
-use crate::adapters::heuristic_summary;
+use crate::adapters::{heuristic_summary, parse_messages_for_session};
 use crate::config::{load_config, s3_cache_dir, sanitize_host_id, sync_repo_dir, AgxConfig};
+use crate::crypto::{
+    decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json, resolve_passphrase, session_aad,
+    EncryptedEnvelope,
+};
 use crate::env_diff::collect_env_fingerprint;
-use crate::model::{EnvFingerprint, Lineage, Session, SyncState};
+use crate::model::{
+    CanonicalMessage, CanonicalMessagesEnvelope, EnvFingerprint, Lineage, NormalizedMessage,
+    Session, SyncState, CANONICAL_SCHEMA_VERSION,
+};
 use crate::redact::{sanitize_session_content, RedactionStats};
 use crate::s3::S3Client;
-use crate::store::{load_store, save_store, store_key, CachedSessionMeta, SummaryStore};
+use crate::store::{load_store, store_key, update_store, SummaryStore};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -13,25 +20,84 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn default_shared_schema_version() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSessionMeta {
+    #[serde(default = "default_shared_schema_version")]
     pub schema_version: u32,
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub agent: String,
+    #[serde(default)]
     pub host: String,
+    #[serde(default)]
     pub raw_title: String,
+    #[serde(default)]
     pub summary: String,
+    #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
     pub cwd: String,
+    #[serde(default)]
     pub model: String,
+    #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
     pub mtime: f64,
+    #[serde(default)]
     pub messages_file: String,
+    #[serde(default)]
     pub touched_files: Vec<String>,
+    #[serde(default)]
     pub used_tools: Vec<String>,
-    pub env_fingerprint: EnvFingerprint,
+    #[serde(default)]
+    pub env_fingerprint: Option<EnvFingerprint>,
+    #[serde(default)]
     pub lineage: Option<Lineage>,
+    #[serde(default)]
     pub redaction: RedactionStats,
+    #[serde(default)]
+    pub turn_range: Option<[usize; 2]>,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub encrypted_meta: Option<EncryptedEnvelope>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EncryptedMetaPayload {
+    #[serde(default)]
+    pub raw_title: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub touched_files: Vec<String>,
+    #[serde(default)]
+    pub used_tools: Vec<String>,
+    #[serde(default)]
+    pub env_fingerprint: Option<EnvFingerprint>,
+    #[serde(default)]
+    pub lineage: Option<Lineage>,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    #[serde(default)]
+    pub turn_range: Option<[usize; 2]>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,6 +139,112 @@ pub fn session_dir_slug(agent: &str, sid: &str) -> String {
             .collect()
     };
     format!("{}__{}", clean(agent), clean(sid))
+}
+
+/// Parse 1-based inclusive turn range specifications such as:
+/// `"3..7"`, `"3-7"`, `"3..=7"`, `"..5"`, `"..=5"`, `"3.."`.
+pub fn parse_turn_range(spec: &str) -> Result<(usize, usize)> {
+    let s = spec.trim();
+    if s.is_empty() {
+        return Err(anyhow!("Turn range cannot be empty"));
+    }
+
+    let (start, end) = if let Some((lhs, rhs)) = s.split_once("..=") {
+        let st = if lhs.trim().is_empty() {
+            1usize
+        } else {
+            lhs.trim()
+                .parse::<usize>()
+                .with_context(|| format!("Invalid start turn in `{spec}`"))?
+        };
+        let en = rhs
+            .trim()
+            .parse::<usize>()
+            .with_context(|| format!("Invalid end turn in `{spec}`"))?;
+        (st, en)
+    } else if let Some((lhs, rhs)) = s.split_once("..") {
+        let st = if lhs.trim().is_empty() {
+            1usize
+        } else {
+            lhs.trim()
+                .parse::<usize>()
+                .with_context(|| format!("Invalid start turn in `{spec}`"))?
+        };
+        let en = if rhs.trim().is_empty() {
+            usize::MAX
+        } else {
+            rhs.trim()
+                .parse::<usize>()
+                .with_context(|| format!("Invalid end turn in `{spec}`"))?
+        };
+        (st, en)
+    } else if let Some((lhs, rhs)) = s.split_once('-') {
+        if lhs.trim().is_empty() || rhs.trim().is_empty() {
+            return Err(anyhow!("Invalid turn range `{spec}`"));
+        }
+        let st = lhs
+            .trim()
+            .parse::<usize>()
+            .with_context(|| format!("Invalid start turn in `{spec}`"))?;
+        let en = rhs
+            .trim()
+            .parse::<usize>()
+            .with_context(|| format!("Invalid end turn in `{spec}`"))?;
+        (st, en)
+    } else {
+        return Err(anyhow!(
+            "Invalid turn range `{spec}` (expected e.g. `3..7`, `3..=7`, `3-7`, `..5`, or `3..`)"
+        ));
+    };
+
+    if start == 0 {
+        return Err(anyhow!("Turn numbers are 1-based; start turn must be >= 1"));
+    }
+    if start > end {
+        return Err(anyhow!(
+            "Invalid turn range `{spec}`: start turn ({start}) > end turn ({end})"
+        ));
+    }
+    Ok((start, end))
+}
+
+/// Slice messages to 1-based inclusive `[start, end]`.
+pub fn slice_messages_by_turn_range(
+    msgs: &[NormalizedMessage],
+    range: Option<[usize; 2]>,
+) -> Vec<NormalizedMessage> {
+    let Some([start, end]) = range else {
+        return msgs.to_vec();
+    };
+    if start == 0 || start > end || msgs.is_empty() {
+        return Vec::new();
+    }
+    let start_idx = start - 1;
+    if start_idx >= msgs.len() {
+        return Vec::new();
+    }
+    let end_idx = end.min(msgs.len());
+    msgs[start_idx..end_idx].to_vec()
+}
+
+fn build_canonical_envelope(
+    msgs: &[NormalizedMessage],
+    start_turn: usize,
+) -> CanonicalMessagesEnvelope {
+    CanonicalMessagesEnvelope {
+        schema_version: CANONICAL_SCHEMA_VERSION.to_string(),
+        messages: msgs
+            .iter()
+            .enumerate()
+            .map(|(idx, m)| CanonicalMessage {
+                turn: start_turn + idx,
+                role: m.role.clone(),
+                mode: m.mode.clone(),
+                text: m.text.clone(),
+                tools: m.tools.clone(),
+            })
+            .collect(),
+    }
 }
 
 fn atomic_write(path: &Path, content: &str) -> Result<()> {
@@ -146,6 +318,7 @@ target/
 * text=auto eol=lf
 *.json text eol=lf
 *.jsonl text eol=lf
+*.agxenc text eol=lf
 *.md text eol=lf
 ";
     let hosts_dir = repo_dir.join("hosts");
@@ -216,7 +389,10 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
         let _ = run_git(&repo_dir, &["checkout", "-B", default_branch]);
         write_root_policies(&repo_dir)?;
         run_git(&repo_dir, &["add", "-A"])?;
-        run_git(&repo_dir, &["commit", "-m", "chore(agx): initialize sync-repo policies"])?;
+        run_git(
+            &repo_dir,
+            &["commit", "-m", "chore(agx): initialize sync-repo policies"],
+        )?;
         let _ = run_git(&repo_dir, &["push", "-u", "origin", default_branch]);
     }
     Ok(repo_dir)
@@ -251,12 +427,20 @@ fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
     if local_exists {
         run_git(repo_dir, &["checkout", &host_branch])?;
         if remote_exists {
-            let _ = run_git(repo_dir, &["merge", "--ff-only", &format!("origin/{host_branch}")]);
+            let _ = run_git(
+                repo_dir,
+                &["merge", "--ff-only", &format!("origin/{host_branch}")],
+            );
         }
     } else if remote_exists {
         run_git(
             repo_dir,
-            &["checkout", "-b", &host_branch, &format!("origin/{host_branch}")],
+            &[
+                "checkout",
+                "-b",
+                &host_branch,
+                &format!("origin/{host_branch}"),
+            ],
         )?;
     } else {
         let start_ref = if run_git(
@@ -278,12 +462,29 @@ fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
     Ok(host_branch)
 }
 
-/// Shared staging helper used by BOTH `local` folder sync and `git` repo sync.
+/// Shared staging helper used by BOTH `local`, `s3`, and `git` repo sync.
 /// Writes atomically under `<sync_root>/hosts/<host_id>/sessions/<agent>__<sid>/`
-/// with Pre-Push secret redaction; NEVER mutates native agent files.
+/// with optional turn-range trimming, Pre-Push secret redaction, and optional E2EE.
+/// NEVER mutates native agent files.
 struct StagedResult {
     allowed_slugs: BTreeSet<String>,
     pushed_keys: Vec<(String, f64)>,
+}
+
+fn cleanup_stale_message_files(target_dir: &Path, keep_filename: &str) {
+    for candidate in [
+        "messages.json",
+        "messages.jsonl",
+        "messages.canonical.json",
+        "messages.agxenc",
+    ] {
+        if candidate != keep_filename {
+            let p = target_dir.join(candidate);
+            if p.exists() {
+                let _ = fs::remove_file(p);
+            }
+        }
+    }
 }
 
 fn stage_shared_sessions(
@@ -296,30 +497,73 @@ fn stage_shared_sessions(
 ) -> Result<StagedResult> {
     let mut allowed_slugs = BTreeSet::new();
     let mut pushed_keys = Vec::new();
+    let store = load_store();
+
+    let shared_sessions: Vec<&Session> = sessions
+        .iter()
+        .filter(|s| !s.is_remote && s.shared)
+        .collect();
+
+    let e2ee_passphrase = if cfg.e2ee.enabled && !shared_sessions.is_empty() && !dry_run {
+        Some(resolve_passphrase(&cfg.e2ee, None)?)
+    } else {
+        None
+    };
 
     if !dry_run {
         fs::create_dir_all(sessions_dir)?;
     }
 
-    for s in sessions.iter().filter(|s| !s.is_remote && s.shared) {
+    for s in shared_sessions {
         let slug = session_dir_slug(&s.agent, &s.id);
-        let Some(msg_path) = s.messages_path.as_deref() else {
-            continue;
-        };
-        let Ok(raw_bytes) = fs::read_to_string(msg_path) else {
-            continue;
-        };
-        let is_jsonl = msg_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("jsonl"))
-            .unwrap_or(false);
-        let msg_filename = if is_jsonl {
-            "messages.jsonl"
-        } else {
-            "messages.json"
-        };
+        let skey = store_key(host_id, &s.agent, &s.id, false);
+        let cached = store.get(&skey);
+        let turn_range = cached.and_then(|c| c.shared_turn_range);
 
+        let is_json_or_jsonl_path = s
+            .messages_path
+            .as_deref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("jsonl"))
+            .unwrap_or(false);
+
+        let (raw_bytes, is_jsonl, plain_msg_filename, parsed_msgs_opt) =
+            if turn_range.is_some() || !is_json_or_jsonl_path {
+                let all_msgs = parse_messages_for_session(s);
+                if all_msgs.is_empty() && s.messages_path.is_none() && turn_range.is_none() {
+                    continue;
+                }
+                let (sliced, start_turn) = match turn_range {
+                    Some([start, end]) => {
+                        (slice_messages_by_turn_range(&all_msgs, Some([start, end])), start)
+                    }
+                    None => (all_msgs.clone(), 1usize),
+                };
+                let env = build_canonical_envelope(&sliced, start_turn);
+                let json_str = serde_json::to_string_pretty(&env)? + "\n";
+                (json_str, false, "messages.canonical.json", Some(sliced))
+            } else {
+                let Some(msg_path) = s.messages_path.as_deref() else {
+                    continue;
+                };
+                let Ok(raw_str) = fs::read_to_string(msg_path) else {
+                    continue;
+                };
+                let is_jl = msg_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("jsonl"))
+                    .unwrap_or(false);
+                let fname = if is_jl {
+                    "messages.jsonl"
+                } else {
+                    "messages.json"
+                };
+                (raw_str, is_jl, fname, None)
+            };
+
+        // Step 2: Pre-Push secret redaction ALWAYS runs BEFORE encryption
         let (sanitized, stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
         if !stats.blocked.is_empty() {
             report
@@ -340,7 +584,6 @@ fn stage_shared_sessions(
 
         let target_dir = sessions_dir.join(&slug);
         fs::create_dir_all(&target_dir)?;
-        atomic_write(&target_dir.join(msg_filename), &sanitized)?;
 
         let fp = s
             .env_fingerprint
@@ -348,36 +591,100 @@ fn stage_shared_sessions(
             .unwrap_or_else(|| collect_env_fingerprint(host_id, &s.agent, &s.cwd));
         let summary_text = if !s.summary.is_empty() {
             s.summary.clone()
+        } else if let Some(c) = cached.filter(|c| !c.summary.is_empty()) {
+            c.summary.clone()
         } else {
-            let msgs = crate::adapters::parse_messages_for_session(s);
+            let msgs = parsed_msgs_opt.unwrap_or_else(|| parse_messages_for_session(s));
             heuristic_summary(s, &msgs)
         };
-        let meta = SharedSessionMeta {
-            schema_version: 1,
-            id: s.id.clone(),
-            agent: s.agent.clone(),
-            host: host_id.to_string(),
-            raw_title: s.raw_title.clone(),
-            summary: summary_text,
-            tags: s.tags.clone(),
-            cwd: s.cwd.clone(),
-            model: s.model.clone(),
-            updated_at: s.updated_at.clone(),
-            mtime: s.mtime,
-            messages_file: msg_filename.to_string(),
-            touched_files: s.touched_files.clone(),
-            used_tools: s.used_tools.clone(),
-            env_fingerprint: fp,
-            lineage: s.lineage.clone(),
-            redaction: stats,
+        let decisions = cached.map(|c| c.decisions.clone()).unwrap_or_default();
+        let lessons = cached.map(|c| c.lessons.clone()).unwrap_or_default();
+
+        // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext
+        let meta = if let Some(passphrase) = e2ee_passphrase.as_deref() {
+            let aad = session_aad(host_id, &s.agent, &s.id);
+            let payload_env = encrypt_bytes(sanitized.as_bytes(), passphrase, &aad)?;
+            let enc_json = serde_json::to_string_pretty(&payload_env)? + "\n";
+            atomic_write(&target_dir.join("messages.agxenc"), &enc_json)?;
+            cleanup_stale_message_files(&target_dir, "messages.agxenc");
+
+            let meta_payload = EncryptedMetaPayload {
+                raw_title: s.raw_title.clone(),
+                summary: summary_text,
+                tags: s.tags.clone(),
+                cwd: s.cwd.clone(),
+                model: s.model.clone(),
+                touched_files: s.touched_files.clone(),
+                used_tools: s.used_tools.clone(),
+                env_fingerprint: Some(fp),
+                lineage: s.lineage.clone(),
+                decisions,
+                lessons,
+                turn_range,
+            };
+            let encrypted_meta = encrypt_json(&meta_payload, passphrase, &aad)?;
+
+            SharedSessionMeta {
+                schema_version: 1,
+                id: s.id.clone(),
+                agent: s.agent.clone(),
+                host: host_id.to_string(),
+                raw_title: String::new(),
+                summary: String::new(),
+                tags: Vec::new(),
+                cwd: String::new(),
+                model: String::new(),
+                updated_at: s.updated_at.clone(),
+                mtime: s.mtime,
+                messages_file: "messages.agxenc".to_string(),
+                touched_files: Vec::new(),
+                used_tools: Vec::new(),
+                env_fingerprint: None,
+                lineage: None,
+                redaction: stats,
+                turn_range: None,
+                decisions: Vec::new(),
+                lessons: Vec::new(),
+                encrypted: true,
+                encrypted_meta: Some(encrypted_meta),
+            }
+        } else {
+            atomic_write(&target_dir.join(plain_msg_filename), &sanitized)?;
+            cleanup_stale_message_files(&target_dir, plain_msg_filename);
+
+            SharedSessionMeta {
+                schema_version: 1,
+                id: s.id.clone(),
+                agent: s.agent.clone(),
+                host: host_id.to_string(),
+                raw_title: s.raw_title.clone(),
+                summary: summary_text,
+                tags: s.tags.clone(),
+                cwd: s.cwd.clone(),
+                model: s.model.clone(),
+                updated_at: s.updated_at.clone(),
+                mtime: s.mtime,
+                messages_file: plain_msg_filename.to_string(),
+                touched_files: s.touched_files.clone(),
+                used_tools: s.used_tools.clone(),
+                env_fingerprint: Some(fp),
+                lineage: s.lineage.clone(),
+                redaction: stats,
+                turn_range,
+                decisions,
+                lessons,
+                encrypted: false,
+                encrypted_meta: None,
+            }
         };
+
         atomic_write(
             &target_dir.join("meta.json"),
             &(serde_json::to_string_pretty(&meta)? + "\n"),
         )?;
 
         report.pushed_count += 1;
-        pushed_keys.push((store_key(host_id, &s.agent, &s.id, false), s.mtime));
+        pushed_keys.push((skey, s.mtime));
     }
 
     Ok(StagedResult {
@@ -386,35 +693,94 @@ fn stage_shared_sessions(
     })
 }
 
-fn record_synced_mtimes(pushed_keys: Vec<(String, f64)>) {
-    let mut store = load_store();
-    for (k, mtime) in pushed_keys {
-        if let Some(entry) = store.get_mut(&k) {
-            entry.synced_mtime = mtime;
+fn record_synced_mtimes(pushed_keys: Vec<(String, f64)>, encrypted: bool) {
+    let _ = update_store(|store| {
+        for (k, mtime) in pushed_keys {
+            if let Some(entry) = store.get_mut(&k) {
+                entry.synced_mtime = mtime;
+                entry.encrypted = encrypted;
+            }
         }
-    }
-    let _ = save_store(&store);
+    });
 }
 
 /// Mark or unmark a local session as opt-in shared in `~/.agx/summaries.json`.
+/// Resets `shared_turn_range` to `None` (use `mark_session_shared_with_range` for trimmed sharing).
 pub fn mark_session_shared(session: &Session, shared: bool, host_id: &str) -> Result<()> {
+    mark_session_shared_with_range(session, shared, host_id, None)
+}
+
+/// Mark or unmark a local session as opt-in shared with an optional 1-based inclusive `[start, end]` turn range.
+pub fn mark_session_shared_with_range(
+    session: &Session,
+    shared: bool,
+    host_id: &str,
+    turn_range: Option<[usize; 2]>,
+) -> Result<()> {
     if session.is_remote {
         return Err(anyhow!("Cannot toggle share flag on a remote session"));
     }
-    let mut store = load_store();
+
+    let validated_range = if shared {
+        match turn_range {
+            Some([start, end]) => {
+                let msgs = parse_messages_for_session(session);
+                let total = msgs.len();
+                if total == 0 {
+                    return Err(anyhow!(
+                        "Cannot share turn range {}..{}: session has 0 parsed messages",
+                        start,
+                        end
+                    ));
+                }
+                let effective_end = if end == usize::MAX { total } else { end };
+                if start == 0 || start > total || effective_end < start || effective_end > total {
+                    return Err(anyhow!(
+                        "Turn range {}..{} out of bounds (session has {} turns)",
+                        start,
+                        end,
+                        total
+                    ));
+                }
+                Some([start, effective_end])
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
     let key = store_key(host_id, &session.agent, &session.id, false);
-    let entry = store.entry(key).or_insert_with(CachedSessionMeta::default);
-    entry.shared = shared;
-    entry.cwd = session.cwd.clone();
-    entry.mtime = session.mtime;
-    if entry.summary.is_empty() && !session.summary.is_empty() {
-        entry.summary = session.summary.clone();
-    }
-    if entry.tags.is_empty() && !session.tags.is_empty() {
-        entry.tags = session.tags.clone();
-    }
-    entry.updated_at = Utc::now().to_rfc3339();
-    save_store(&store)
+    update_store(|store| {
+        let entry = store.entry(key).or_default();
+        entry.shared = shared;
+        entry.shared_turn_range = validated_range;
+        entry.cwd = session.cwd.clone();
+        entry.mtime = session.mtime;
+        if entry.summary.is_empty() && !session.summary.is_empty() {
+            entry.summary = session.summary.clone();
+        }
+        if entry.tags.is_empty() && !session.tags.is_empty() {
+            entry.tags = session.tags.clone();
+        }
+        entry.updated_at = Utc::now().to_rfc3339();
+    })
+}
+
+/// Read an encrypted `.agxenc` session payload and decrypt it strictly in memory.
+/// Never writes decrypted plaintext to disk.
+pub fn decrypt_session_payload(session: &Session, key_override: Option<&str>) -> Result<Vec<u8>> {
+    let path = session
+        .messages_path
+        .as_deref()
+        .ok_or_else(|| anyhow!("Session {} has no messages_path", session.id))?;
+    let raw = fs::read(path)
+        .with_context(|| format!("Failed to read encrypted payload {}", path.display()))?;
+    let env: EncryptedEnvelope = serde_json::from_slice(&raw)
+        .with_context(|| format!("Invalid encrypted envelope in {}", path.display()))?;
+    let cfg = load_config();
+    let passphrase = resolve_passphrase(&cfg.e2ee, key_override)?;
+    decrypt_bytes(&env, &passphrase)
 }
 
 /// Pull latest shared sessions from the configured backend (`local`, `s3`, or `git`).
@@ -494,7 +860,6 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         if sanitize_host_id(parts[0]) == cur_host {
             continue;
         }
-        // Only sync expected files (`host.json`, `sessions/<slug>/meta.json`, `sessions/<slug>/messages.json(l)`)
         if parts.iter().any(|p| *p == ".." || p.is_empty()) {
             continue;
         }
@@ -529,14 +894,15 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         }
     }
 
-    let remote_count = load_remote_shared_sessions_from(&cache_root, &cur_host, &load_store()).len();
+    let remote_count =
+        load_remote_shared_sessions_from(&cache_root, &cur_host, &load_store()).len();
     Ok(format!(
         "[s3] Pulled s3://{}/{} ({remote_count} remote shared session(s) available)",
         client.bucket, client.prefix
     ))
 }
 
-/// Push opt-in shared sessions with Pre-Push secret redaction to the active backend (`local`, `s3`, or `git`).
+/// Push opt-in shared sessions with Pre-Push secret redaction (and optional turn-trim / E2EE) to the active backend.
 pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
     if cfg.is_local_backend() {
         return sync_push_local(cfg, sessions, dry_run);
@@ -570,7 +936,7 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
         return Ok(report);
     }
 
-    // Upload every staged shared session file (`meta.json`, `messages.json(l)`)
+    // Upload every staged shared session file (`meta.json`, `messages.*`)
     for slug in &staged.allowed_slugs {
         let local_slug_dir = sessions_dir.join(slug);
         if let Ok(entries) = fs::read_dir(&local_slug_dir) {
@@ -628,11 +994,15 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
     let host_key = client.full_key(&format!("hosts/{host_id}/host.json"));
     client.put_object(&host_key, host_json_str.as_bytes(), "application/json")?;
 
-    record_synced_mtimes(staged.pushed_keys);
+    record_synced_mtimes(staged.pushed_keys, cfg.e2ee.enabled);
 
     report.message = format!(
         "[s3] Uploaded {} session(s) to {} ({} removed, redacted {} secret(s), omitted {} blob(s))",
-        report.pushed_count, report.branch, report.unshared_removed, report.redacted_total, report.omitted_blobs
+        report.pushed_count,
+        report.branch,
+        report.unshared_removed,
+        report.redacted_total,
+        report.omitted_blobs
     );
     Ok(report)
 }
@@ -695,7 +1065,7 @@ fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Resu
         &(serde_json::to_string_pretty(&host_meta)? + "\n"),
     )?;
 
-    record_synced_mtimes(staged.pushed_keys);
+    record_synced_mtimes(staged.pushed_keys, cfg.e2ee.enabled);
 
     report.message = format!(
         "[local] Synced {} session(s) to {} ({} removed, redacted {} secret(s), omitted {} blob(s))",
@@ -747,7 +1117,10 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
             let slug = entry.file_name().to_string_lossy().to_string();
             if !staged.allowed_slugs.contains(&slug) {
                 let rel = format!("hosts/{host_id}/sessions/{slug}");
-                let _ = run_git(&repo_dir, &["rm", "-r", "--cached", "--ignore-unmatch", &rel]);
+                let _ = run_git(
+                    &repo_dir,
+                    &["rm", "-r", "--cached", "--ignore-unmatch", &rel],
+                );
                 let _ = fs::remove_dir_all(&p);
                 report.unshared_removed += 1;
             }
@@ -836,7 +1209,7 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         ));
     }
 
-    record_synced_mtimes(staged.pushed_keys);
+    record_synced_mtimes(staged.pushed_keys, cfg.e2ee.enabled);
 
     report.message = format!(
         "[git] Pushed {} session(s) via {} -> {} (redacted {} secret(s), omitted {} blob(s))",
@@ -862,6 +1235,8 @@ pub fn load_remote_shared_sessions_from(
         return out;
     }
     let cur_clean = sanitize_host_id(current_host);
+    let cfg = load_config();
+    let mut cached_passphrase: Option<Option<String>> = None;
 
     let Ok(host_entries) = fs::read_dir(&hosts_root) else {
         return out;
@@ -889,40 +1264,102 @@ pub fn load_remote_shared_sessions_from(
                 continue;
             };
             let msg_path = s_dir.join(&meta.messages_file);
-            let mut session = Session {
-                id: meta.id.clone(),
-                agent: meta.agent.clone(),
-                host: meta.host.clone(),
-                is_remote: true,
-                shared: true,
-                sync_state: SyncState::Remote,
-                raw_title: meta.raw_title,
-                summary: meta.summary,
-                tags: meta.tags,
-                favorite: false,
-                cwd: meta.cwd,
-                status: "remote".into(),
-                model: meta.model,
-                updated_at: meta.updated_at,
-                mtime: meta.mtime,
-                messages_path: if msg_path.is_file() {
-                    Some(msg_path)
+            let msg_path_opt = if !meta.messages_file.is_empty() && msg_path.is_file() {
+                Some(msg_path)
+            } else {
+                None
+            };
+
+            let mut session = if meta.encrypted {
+                let pass_opt = cached_passphrase
+                    .get_or_insert_with(|| resolve_passphrase(&cfg.e2ee, None).ok())
+                    .as_deref();
+                let decrypted_payload = match (pass_opt, meta.encrypted_meta.as_ref()) {
+                    (Some(pass), Some(env)) => decrypt_json::<EncryptedMetaPayload>(env, pass).ok(),
+                    _ => None,
+                };
+
+                if let Some(p) = decrypted_payload {
+                    Session {
+                        id: meta.id.clone(),
+                        agent: meta.agent.clone(),
+                        host: meta.host.clone(),
+                        is_remote: true,
+                        shared: true,
+                        sync_state: SyncState::Remote,
+                        raw_title: p.raw_title,
+                        summary: p.summary,
+                        tags: p.tags,
+                        favorite: false,
+                        cwd: p.cwd,
+                        status: "remote".into(),
+                        model: p.model,
+                        updated_at: meta.updated_at,
+                        mtime: meta.mtime,
+                        messages_path: msg_path_opt,
+                        touched_files: p.touched_files,
+                        used_tools: p.used_tools,
+                        env_fingerprint: p.env_fingerprint,
+                        lineage: p.lineage,
+                    }
                 } else {
-                    None
-                },
-                touched_files: meta.touched_files,
-                used_tools: meta.used_tools,
-                env_fingerprint: Some(meta.env_fingerprint),
-                lineage: meta.lineage,
+                    Session {
+                        id: meta.id.clone(),
+                        agent: meta.agent.clone(),
+                        host: meta.host.clone(),
+                        is_remote: true,
+                        shared: true,
+                        sync_state: SyncState::Remote,
+                        raw_title: "[LOCKED: E2EE key required or invalid]".into(),
+                        summary: String::new(),
+                        tags: Vec::new(),
+                        favorite: false,
+                        cwd: String::new(),
+                        status: "locked".into(),
+                        model: String::new(),
+                        updated_at: meta.updated_at,
+                        mtime: meta.mtime,
+                        messages_path: msg_path_opt,
+                        touched_files: Vec::new(),
+                        used_tools: Vec::new(),
+                        env_fingerprint: None,
+                        lineage: None,
+                    }
+                }
+            } else {
+                Session {
+                    id: meta.id.clone(),
+                    agent: meta.agent.clone(),
+                    host: meta.host.clone(),
+                    is_remote: true,
+                    shared: true,
+                    sync_state: SyncState::Remote,
+                    raw_title: meta.raw_title,
+                    summary: meta.summary,
+                    tags: meta.tags,
+                    favorite: false,
+                    cwd: meta.cwd,
+                    status: "remote".into(),
+                    model: meta.model,
+                    updated_at: meta.updated_at,
+                    mtime: meta.mtime,
+                    messages_path: msg_path_opt,
+                    touched_files: meta.touched_files,
+                    used_tools: meta.used_tools,
+                    env_fingerprint: meta.env_fingerprint,
+                    lineage: meta.lineage,
+                }
             };
 
             let k = store_key(&session.host, &session.agent, &session.id, true);
             if let Some(c) = store.get(&k) {
-                if !c.summary.is_empty() {
-                    session.summary = c.summary.clone();
-                }
-                if !c.tags.is_empty() {
-                    session.tags = c.tags.clone();
+                if session.status != "locked" {
+                    if !c.summary.is_empty() {
+                        session.summary = c.summary.clone();
+                    }
+                    if !c.tags.is_empty() {
+                        session.tags = c.tags.clone();
+                    }
                 }
                 session.favorite = c.favorite;
             }
@@ -972,5 +1409,215 @@ pub fn sync_status(cfg: &AgxConfig, sessions: &[Session]) -> SyncStatusInfo {
         ready_locally,
         shared_local: sessions.iter().filter(|s| !s.is_remote && s.shared).count(),
         remote_sessions: sessions.iter().filter(|s| s.is_remote).count(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{save_config, E2eeConfig};
+
+    fn make_temp_dir(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "agx_sync_unit_{}_{}_{}",
+            name,
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn test_parse_and_slice_turn_range() {
+        assert_eq!(parse_turn_range("3..7").unwrap(), (3, 7));
+        assert_eq!(parse_turn_range("3-7").unwrap(), (3, 7));
+        assert_eq!(parse_turn_range("3..=7").unwrap(), (3, 7));
+        assert_eq!(parse_turn_range("..5").unwrap(), (1, 5));
+        assert_eq!(parse_turn_range("..=5").unwrap(), (1, 5));
+        assert_eq!(parse_turn_range("3..").unwrap(), (3, usize::MAX));
+        assert!(parse_turn_range("0..5").is_err());
+        assert!(parse_turn_range("7..3").is_err());
+        assert!(parse_turn_range("").is_err());
+
+        let msgs: Vec<NormalizedMessage> = (1..=5)
+            .map(|i| NormalizedMessage {
+                role: if i % 2 == 1 { "user".into() } else { "assistant".into() },
+                mode: None,
+                text: format!("turn {i}"),
+                tools: Vec::new(),
+            })
+            .collect();
+        let sliced = slice_messages_by_turn_range(&msgs, Some([2, 4]));
+        assert_eq!(sliced.len(), 3);
+        assert_eq!(sliced[0].text, "turn 2");
+        assert_eq!(sliced[2].text, "turn 4");
+    }
+
+    #[test]
+    fn test_legacy_shared_meta_deserialization() {
+        let legacy = r#"{
+            "schema_version": 1,
+            "id": "cc-1",
+            "agent": "claude-code",
+            "host": "mac-a",
+            "raw_title": "Legacy",
+            "summary": "Sum",
+            "tags": [],
+            "cwd": "/tmp",
+            "model": "sonnet",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "mtime": 1.0,
+            "messages_file": "messages.jsonl",
+            "touched_files": [],
+            "used_tools": [],
+            "env_fingerprint": {
+                "host": "mac-a",
+                "agent": "claude-code",
+                "os": "macos",
+                "arch": "aarch64",
+                "shell": "zsh",
+                "cwd_display": "/tmp",
+                "git": {
+                    "repo_anchor": "",
+                    "repo_rel_cwd": "",
+                    "branch": "",
+                    "commit": "",
+                    "dirty": false,
+                    "dirty_files": []
+                },
+                "skills": {},
+                "rules": {},
+                "workflows": {},
+                "mcp_servers": {},
+                "collected_at": ""
+            },
+            "lineage": null,
+            "redaction": { "redacted": 0, "omitted_blobs": 0, "trimmed_outputs": 0, "bytes": 10, "blocked": "" }
+        }"#;
+        let parsed: SharedSessionMeta = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.encrypted);
+        assert!(parsed.encrypted_meta.is_none());
+        assert!(parsed.env_fingerprint.is_some());
+        assert!(parsed.turn_range.is_none());
+    }
+
+    #[test]
+    fn test_e2ee_and_turn_range_local_sync_roundtrip() {
+        let _guard = crate::ENV_TEST_LOCK.lock().unwrap();
+        let old_home = std::env::var("HOME").ok();
+        let home_a = make_temp_dir("home_a");
+        let home_b = make_temp_dir("home_b");
+        let sync_dir = make_temp_dir("sync_dir");
+
+        // Seed Claude session on host A with 4 turns and a secret in turn 2
+        let cc_dir = home_a.join(".claude/projects/demo");
+        fs::create_dir_all(&cc_dir).unwrap();
+        let msg_path = cc_dir.join("cc-e2ee.jsonl");
+        let cc_jsonl = format!(
+            "{}\n{}\n{}\n{}\n",
+            serde_json::json!({"type": "user", "cwd": "/proj/secret-app", "message": {"role": "user", "model": "claude-sonnet-4", "content": "Turn 1 secret outside range"}}),
+            serde_json::json!({"type": "assistant", "cwd": "/proj/secret-app", "message": {"role": "assistant", "model": "claude-sonnet-4", "content": "Turn 2 uses token ghp_1234567890abcdefghij1234567890"}}),
+            serde_json::json!({"type": "user", "cwd": "/proj/secret-app", "message": {"role": "user", "model": "claude-sonnet-4", "content": "Turn 3 decide approach"}}),
+            serde_json::json!({"type": "assistant", "cwd": "/proj/secret-app", "message": {"role": "assistant", "model": "claude-sonnet-4", "content": "Turn 4 final outside range"}}),
+        );
+        fs::write(&msg_path, cc_jsonl).unwrap();
+
+        std::env::set_var("HOME", &home_a);
+        std::env::set_var("AGX_E2EE_PASSPHRASE", "super-strong-passphrase");
+
+        let cfg_a = AgxConfig {
+            sync_backend: "local".into(),
+            local_sync_dir: sync_dir.to_string_lossy().into_owned(),
+            host_name: "host-a".into(),
+            redact_secrets: true,
+            e2ee: E2eeConfig {
+                enabled: true,
+                key_file: String::new(),
+                passphrase_env: "AGX_E2EE_PASSPHRASE".into(),
+            },
+            ..Default::default()
+        };
+        save_config(&cfg_a).unwrap();
+
+        let sessions_a = crate::adapters::discover_all_sessions("host-a", false, false);
+        let s = sessions_a.iter().find(|s| s.id == "cc-e2ee").unwrap().clone();
+        mark_session_shared_with_range(&s, true, "host-a", Some([2, 3])).unwrap();
+
+        let refreshed_a = crate::adapters::discover_all_sessions("host-a", false, false);
+        let rep = sync_push(&cfg_a, &refreshed_a, false).unwrap();
+        assert_eq!(rep.pushed_count, 1);
+        assert!(rep.redacted_total >= 1);
+
+        let staged_dir = sync_dir.join("hosts/host-a/sessions/claude-code__cc-e2ee");
+        assert!(staged_dir.join("messages.agxenc").is_file());
+        assert!(!staged_dir.join("messages.jsonl").exists());
+        assert!(!staged_dir.join("messages.canonical.json").exists());
+
+        let agxenc_text = fs::read_to_string(staged_dir.join("messages.agxenc")).unwrap();
+        assert!(!agxenc_text.contains("Turn 2"));
+        assert!(!agxenc_text.contains("Turn 3"));
+        assert!(!agxenc_text.contains("ghp_1234567890"));
+
+        let meta_text = fs::read_to_string(staged_dir.join("meta.json")).unwrap();
+        assert!(!meta_text.contains("secret-app"));
+        assert!(!meta_text.contains("claude-sonnet-4"));
+        let meta: SharedSessionMeta = serde_json::from_str(&meta_text).unwrap();
+        assert!(meta.encrypted);
+        assert!(meta.raw_title.is_empty());
+        assert!(meta.summary.is_empty());
+        assert!(meta.cwd.is_empty());
+        assert!(meta.model.is_empty());
+        assert!(meta.env_fingerprint.is_none());
+        assert!(meta.lineage.is_none());
+        assert!(meta.encrypted_meta.is_some());
+
+        // Host B with WRONG passphrase sees LOCKED session and decrypt_session_payload fails
+        std::env::set_var("HOME", &home_b);
+        std::env::set_var("AGX_E2EE_PASSPHRASE", "wrong-passphrase");
+        let cfg_b = AgxConfig {
+            sync_backend: "local".into(),
+            local_sync_dir: sync_dir.to_string_lossy().into_owned(),
+            host_name: "host-b".into(),
+            e2ee: E2eeConfig {
+                enabled: true,
+                key_file: String::new(),
+                passphrase_env: "AGX_E2EE_PASSPHRASE".into(),
+            },
+            ..Default::default()
+        };
+        save_config(&cfg_b).unwrap();
+
+        let locked = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
+        assert_eq!(locked.len(), 1);
+        assert_eq!(locked[0].status, "locked");
+        assert!(locked[0].raw_title.contains("[LOCKED"));
+        assert!(decrypt_session_payload(&locked[0], None).is_err());
+
+        // Host B with CORRECT passphrase unlocks metadata & trimmed redacted payload in memory
+        std::env::set_var("AGX_E2EE_PASSPHRASE", "super-strong-passphrase");
+        let unlocked = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
+        assert_eq!(unlocked.len(), 1);
+        assert_eq!(unlocked[0].status, "remote");
+        assert_eq!(unlocked[0].cwd, "/proj/secret-app");
+        assert_eq!(unlocked[0].model, "claude-sonnet-4");
+
+        let dec_bytes = decrypt_session_payload(&unlocked[0], None).unwrap();
+        let dec_env: CanonicalMessagesEnvelope = serde_json::from_slice(&dec_bytes).unwrap();
+        assert_eq!(dec_env.messages.len(), 2);
+        assert_eq!(dec_env.messages[0].turn, 2);
+        assert!(dec_env.messages[0].text.contains("[REDACTED:GITHUB_TOKEN:"));
+        assert!(!dec_env.messages[0].text.contains("ghp_1234567890"));
+        assert_eq!(dec_env.messages[1].turn, 3);
+        assert_eq!(dec_env.messages[1].text, "Turn 3 decide approach");
+
+        std::env::remove_var("AGX_E2EE_PASSPHRASE");
+        if let Some(h) = old_home {
+            std::env::set_var("HOME", h);
+        }
+        let _ = fs::remove_dir_all(&home_a);
+        let _ = fs::remove_dir_all(&home_b);
+        let _ = fs::remove_dir_all(&sync_dir);
     }
 }

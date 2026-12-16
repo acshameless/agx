@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agx.dev/schemas/agent-session.v1.schema.json",
+  "title": "Open Agent Session Format v1",
+  "description": "Vendor-neutral canonical schema for normalized AI coding agent sessions, turn excerpts, environment fingerprints, lineage, and distilled knowledge.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "agent",
+    "host",
+    "messages"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["1.0.0"]
+    },
+    "id": {
+      "type": "string"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "host": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "raw_title": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "mtime": {
+      "type": "number",
+      "minimum": 0
+    },
+    "turn_range": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "touched_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "used_tools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "lessons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "env_fingerprint": {
+      "$ref": "#/$defs/EnvFingerprint"
+    },
+    "lineage": {
+      "$ref": "#/$defs/Lineage"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CanonicalMessage"
+      }
+    }
+  },
+  "$defs": {
+    "CanonicalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turn", "role", "text"],
+      "properties": {
+        "turn": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant", "tool", "system"]
+        },
+        "mode": {
+          "type": ["string", "null"]
+        },
+        "text": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "GitInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo_anchor", "branch", "commit", "dirty"],
+      "properties": {
+        "repo_anchor": { "type": "string" },
+        "repo_rel_cwd": { "type": "string" },
+        "branch": { "type": "string" },
+        "commit": { "type": "string" },
+        "dirty": { "type": "boolean" },
+        "dirty_files": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "NamedHash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "sha"],
+      "properties": {
+        "scope": { "type": "string" },
+        "sha": { "type": "string" }
+      }
+    },
+    "McpSafeInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "command", "env_keys"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "command": { "type": "string" },
+        "env_keys": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "EnvFingerprint": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["host", "agent", "os", "arch"],
+      "properties": {
+        "host": { "type": "string" },
+        "agent": { "type": "string" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "shell": { "type": "string" },
+        "cwd_display": { "type": "string" },
+        "git": { "$ref": "#/$defs/GitInfo" },
+        "skills": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/NamedHash" }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/NamedHash" }
+        },
+        "workflows": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/NamedHash" }
+        },
+        "mcp_servers": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/McpSafeInfo" }
+        },
+        "collected_at": { "type": "string" }
+      }
+    },
+    "Lineage": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["root_session_id", "origin_host", "origin_agent", "branch"],
+      "properties": {
+        "root_session_id": { "type": "string" },
+        "origin_host": { "type": "string" },
+        "origin_agent": { "type": "string" },
+        "branch": { "type": "string" },
+        "parent": { "type": ["string", "null"] },
+        "fork_turn": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

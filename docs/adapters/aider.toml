@@ -1,0 +1,19 @@
+# Reference Declarative Adapter for Aider (.aider.chat.history.md)
+# Copy to ~/.agx/adapters/aider.toml and set discovery_roots to your project workspace(s).
+
+kind = "declarative"
+id = "aider"
+display_name = "Aider"
+discovery_roots = [
+  "~/Projects",
+  "~/workspace",
+  "~/Documents"
+]
+file_extensions = ["md"]
+filename_glob = ".aider.chat.history.md"
+format = "markdown"
+
+user_roles = ["user", "human"]
+assistant_roles = ["assistant", "aider"]
+resume_command = ["aider", "--restore-chat-history"]
+launch_command = ["aider"]

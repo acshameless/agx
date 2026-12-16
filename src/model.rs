@@ -94,11 +94,110 @@ pub struct EnvDiff {
     pub missing_rules: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Lineage {
+    #[serde(default)]
     pub root_session_id: String,
+    #[serde(default)]
     pub origin_host: String,
+    #[serde(default)]
     pub origin_agent: String,
+    #[serde(default)]
     pub branch: String,
+    #[serde(default)]
     pub parent: Option<String>,
+    #[serde(default)]
+    pub fork_turn: Option<usize>,
+}
+
+pub const CANONICAL_SCHEMA_VERSION: &str = "1.0.0";
+
+fn default_canonical_schema_version() -> String {
+    CANONICAL_SCHEMA_VERSION.to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanonicalMessage {
+    pub turn: usize,
+    pub role: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanonicalMessagesEnvelope {
+    #[serde(default = "default_canonical_schema_version")]
+    pub schema_version: String,
+    #[serde(default)]
+    pub messages: Vec<CanonicalMessage>,
+}
+
+impl Default for CanonicalMessagesEnvelope {
+    fn default() -> Self {
+        Self {
+            schema_version: default_canonical_schema_version(),
+            messages: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanonicalSession {
+    #[serde(default = "default_canonical_schema_version")]
+    pub schema_version: String,
+    pub id: String,
+    pub agent: String,
+    pub host: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub raw_title: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub mtime: f64,
+    #[serde(default)]
+    pub turn_range: Option<[usize; 2]>,
+    #[serde(default)]
+    pub touched_files: Vec<String>,
+    #[serde(default)]
+    pub used_tools: Vec<String>,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    #[serde(default)]
+    pub env_fingerprint: Option<EnvFingerprint>,
+    #[serde(default)]
+    pub lineage: Option<Lineage>,
+    #[serde(default)]
+    pub messages: Vec<CanonicalMessage>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DistillationOutput {
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub root_causes: Vec<String>,
+    #[serde(default)]
+    pub actions: Vec<String>,
 }

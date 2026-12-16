@@ -1,12 +1,16 @@
 pub mod claude_code;
 pub mod cline;
 pub mod codex;
+pub mod declarative;
 pub mod gemini;
 pub mod kiro;
 
-use crate::model::{NormalizedMessage, Session, SyncState};
+use crate::model::{CanonicalMessagesEnvelope, NormalizedMessage, Session, SyncState};
 use crate::store::{load_store, store_key};
 use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::fs;
 use std::path::Path;
 
 /// Pluggable read-only adapter trait for every supported AI coding agent.
@@ -15,10 +19,16 @@ use std::path::Path;
 /// session files. All enrichment (summaries, tags, favorites, sync staging)
 /// lives exclusively under `~/.agx/`.
 pub trait AgentAdapter: Send + Sync {
-    fn id(&self) -> &'static str;
-    fn display_name(&self) -> &'static str;
+    fn id(&self) -> &str;
+    fn display_name(&self) -> &str;
     fn discover_sessions(&self, host_id: &str, include_noise: bool) -> Result<Vec<Session>>;
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>>;
+    fn parse_messages_for_id(&self, path: &Path, _session_id: &str) -> Result<Vec<NormalizedMessage>> {
+        self.parse_messages(path)
+    }
+    fn parse_messages_bytes(&self, _bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
+        Ok(Vec::new())
+    }
     fn resume_command(&self, session_id: &str, cwd: &str) -> Vec<String>;
     fn interactive_launch_command(&self) -> Vec<String>;
 }
@@ -33,18 +43,113 @@ pub fn builtin_adapters() -> Vec<Box<dyn AgentAdapter>> {
     ]
 }
 
+pub fn all_adapters() -> Vec<Box<dyn AgentAdapter>> {
+    let mut adapters = builtin_adapters();
+    let mut seen: HashSet<String> = adapters
+        .iter()
+        .map(|a| a.id().to_ascii_lowercase())
+        .collect();
+
+    for custom in declarative::load_custom_adapters() {
+        let key = custom.id().to_ascii_lowercase();
+        if seen.contains(&key) {
+            eprintln!(
+                "[agx] warning: custom adapter `{}` collides with built-in/earlier adapter ID; skipping",
+                custom.id()
+            );
+            continue;
+        }
+        seen.insert(key);
+        adapters.push(custom);
+    }
+    adapters
+}
+
 pub fn find_adapter(agent_id: &str) -> Option<Box<dyn AgentAdapter>> {
-    builtin_adapters()
+    all_adapters()
         .into_iter()
         .find(|a| a.id().eq_ignore_ascii_case(agent_id))
+}
+
+pub fn parse_canonical_messages(bytes: &[u8]) -> Option<Vec<NormalizedMessage>> {
+    let val: Value = serde_json::from_slice(bytes).ok()?;
+    let obj = val.as_object()?;
+    if !obj.get("schema_version").and_then(|v| v.as_str()).is_some()
+        || !obj.get("messages").and_then(|v| v.as_array()).is_some()
+    {
+        return None;
+    }
+    let env: CanonicalMessagesEnvelope = serde_json::from_value(val).ok()?;
+    Some(
+        env.messages
+            .into_iter()
+            .map(|m| NormalizedMessage {
+                role: m.role,
+                mode: m.mode,
+                text: m.text,
+                tools: m.tools,
+            })
+            .collect(),
+    )
+}
+
+pub fn parse_messages_from_bytes(agent: &str, bytes: &[u8]) -> Vec<NormalizedMessage> {
+    if let Some(msgs) = parse_canonical_messages(bytes) {
+        return msgs;
+    }
+    if let Some(adapter) = find_adapter(agent) {
+        if let Ok(msgs) = adapter.parse_messages_bytes(bytes) {
+            if !msgs.is_empty() {
+                return msgs;
+            }
+        }
+    }
+    // Generic fallback for remote or unknown JSON/JSONL formats
+    for fallback in [
+        claude_code::ClaudeCodeAdapter.parse_messages_bytes(bytes),
+        cline::ClineAdapter.parse_messages_bytes(bytes),
+        codex::CodexAdapter.parse_messages_bytes(bytes),
+        kiro::KiroAdapter.parse_messages_bytes(bytes),
+        gemini::GeminiAdapter.parse_messages_bytes(bytes),
+    ] {
+        if let Ok(msgs) = fallback {
+            if !msgs.is_empty() {
+                return msgs;
+            }
+        }
+    }
+    Vec::new()
 }
 
 pub fn parse_messages_for_session(session: &Session) -> Vec<NormalizedMessage> {
     let Some(path) = session.messages_path.as_deref() else {
         return Vec::new();
     };
+    let is_agxenc = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("agxenc"))
+        .unwrap_or(false);
+    if is_agxenc || session.status == "locked" {
+        return match crate::sync::decrypt_session_payload(session, None) {
+            Ok(bytes) => parse_messages_from_bytes(&session.agent, &bytes),
+            Err(_) => Vec::new(),
+        };
+    }
+    let is_json_like = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
+    if is_json_like {
+        if let Ok(bytes) = fs::read(path) {
+            if let Some(msgs) = parse_canonical_messages(&bytes) {
+                return msgs;
+            }
+        }
+    }
     if let Some(adapter) = find_adapter(&session.agent) {
-        if let Ok(msgs) = adapter.parse_messages(path) {
+        if let Ok(msgs) = adapter.parse_messages_for_id(path, &session.id) {
             if !msgs.is_empty() {
                 return msgs;
             }
@@ -72,38 +177,46 @@ pub fn discover_all_sessions(
 ) -> Vec<Session> {
     let store = load_store();
     let mut all = Vec::new();
-    for adapter in builtin_adapters() {
-        if let Ok(items) = adapter.discover_sessions(host_id, include_noise) {
-            for mut s in items {
-                let k = store_key(host_id, &s.agent, &s.id, false);
-                if let Some(c) = store.get(&k) {
-                    if !c.summary.is_empty() {
-                        s.summary = c.summary.clone();
-                    }
-                    if !c.tags.is_empty() {
-                        s.tags = c.tags.clone();
-                    }
-                    s.favorite = c.favorite;
-                    s.shared = c.shared;
-                    if !c.touched_files.is_empty() {
-                        s.touched_files = c.touched_files.clone();
-                    }
-                    if !c.used_tools.is_empty() {
-                        s.used_tools = c.used_tools.clone();
-                    }
-                    s.env_fingerprint = c.env_fingerprint.clone();
-                    s.lineage = c.lineage.clone();
-                    s.sync_state = if s.shared {
-                        if c.synced_mtime > 0.0 && s.mtime <= c.synced_mtime + 1.0 {
-                            SyncState::Shared
-                        } else {
-                            SyncState::Dirty
+    for adapter in all_adapters() {
+        match adapter.discover_sessions(host_id, include_noise) {
+            Ok(items) => {
+                for mut s in items {
+                    let k = store_key(host_id, &s.agent, &s.id, false);
+                    if let Some(c) = store.get(&k) {
+                        if !c.summary.is_empty() {
+                            s.summary = c.summary.clone();
                         }
-                    } else {
-                        SyncState::Local
-                    };
+                        if !c.tags.is_empty() {
+                            s.tags = c.tags.clone();
+                        }
+                        s.favorite = c.favorite;
+                        s.shared = c.shared;
+                        if !c.touched_files.is_empty() {
+                            s.touched_files = c.touched_files.clone();
+                        }
+                        if !c.used_tools.is_empty() {
+                            s.used_tools = c.used_tools.clone();
+                        }
+                        s.env_fingerprint = c.env_fingerprint.clone();
+                        s.lineage = c.lineage.clone();
+                        s.sync_state = if s.shared {
+                            if c.synced_mtime > 0.0 && s.mtime <= c.synced_mtime + 1.0 {
+                                SyncState::Shared
+                            } else {
+                                SyncState::Dirty
+                            }
+                        } else {
+                            SyncState::Local
+                        };
+                    }
+                    all.push(s);
                 }
-                all.push(s);
+            }
+            Err(err) => {
+                eprintln!(
+                    "[agx] warning: adapter `{}` discovery failed: {err}",
+                    adapter.id()
+                );
             }
         }
     }

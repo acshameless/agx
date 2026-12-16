@@ -11,11 +11,11 @@ use std::path::Path;
 pub struct ClaudeCodeAdapter;
 
 impl AgentAdapter for ClaudeCodeAdapter {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "claude-code"
     }
 
-    fn display_name(&self) -> &'static str {
+    fn display_name(&self) -> &str {
         "Claude"
     }
 
@@ -90,6 +90,11 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>> {
         let raw = fs::read_to_string(path)?;
+        self.parse_messages_bytes(raw.as_bytes())
+    }
+
+    fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
+        let raw = String::from_utf8_lossy(bytes);
         let mut out = Vec::new();
         for line in raw.lines() {
             let Ok(v) = serde_json::from_str::<Value>(line) else {

@@ -1,8 +1,8 @@
 # `agx` — Agent Session eXchange
 
-> **k9s-style terminal UI** for discovering, summarizing, sharing, and handing off AI coding agent sessions **across machines and across agents**.
+> **k9s-style terminal UI & session context platform** for discovering, searching, forking, distilling, encrypting, sharing, and handing off AI coding agent sessions **across machines and across agents**.
 >
-> [English](README.md) | [简体中文](README.zh-CN.md) | [Architecture](docs/ARCHITECTURE.md) | [Add an Adapter](docs/ADAPTER_GUIDE.md)
+> [English](README.md) | [简体中文](README.zh-CN.md) | [Architecture](docs/ARCHITECTURE.md) | [Add an Adapter](docs/ADAPTER_GUIDE.md) | [Session Schema v1](docs/schemas/agent-session.v1.schema.json)
 
 [![Rust](https://img.shields.io/badge/Rust-Ratatui-orange?logo=rust)](https://ratatui.rs/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-cyan.svg)](LICENSE)
@@ -11,58 +11,38 @@
 
 ## Why `agx`?
 
-Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro**, **Gemini CLI**, …) stores history in its own silo, with the exact same universal pain points:
+Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro**, **Gemini CLI**, **Cursor**, **Windsurf**, **Aider**, **OpenCode**, …) stores history in its own silo, with the exact same universal pain points:
 1. **Misleading titles**: native history truncates your first prompt (`"hi"`, `"fix this error"`), making sessions indistinguishable days later.
 2. **Lost directories**: remembering which `cwd` each session ran in turns resuming work into archaeology.
 3. **Siloed across machines & agents**: moving a debugging session from **Claude Code on Linux** to **Codex or Cline on Windows** means losing context—or triggering path/MCP hallucinations if you copy raw logs blindly.
 
-`agx` solves all three with a **single static Rust binary** and a **strictly read-only** guarantee on your native agent directories.
+`agx` solves all three with a **single static Rust binary**, an **offline-first** architecture, and a **strictly read-only** guarantee on your native agent directories (`~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`).
 
 ---
 
 ## Core Capabilities
 
-- **Unified Multi-Agent Discovery**: Built-in read-only adapters for **Claude Code**, **Codex CLI**, **Cline CLI**, **Kiro**, and **Gemini CLI** (extensible via one `AgentAdapter` Rust trait).
-- **k9s-Style Ratatui TUI**: Instant startup, Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar, directory drill-down, bottom preview drawer, and full-screen Describe view.
-- **Pluggable Opt-In Sync (`local` folder, `s3` / R2 object storage, & `git` cloud)**:
-  - **Local / Cloud-Drive Folder (`--local-dir`)**: sync directly via iCloud Drive, Dropbox, OneDrive, Syncthing, NAS/SMB, or any local directory using atomic writes under `hosts/<host_id>/`.
-  - **Object Storage (`--s3-bucket`, AWS S3 / Cloudflare R2 / MinIO / B2 / OSS)**: lightweight built-in AWS Signature V4 (`AWS4-HMAC-SHA256`) client — zero `aws` CLI dependency, offline local cache (`~/.agx/s3-cache`), and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env-var support.
-  - **Git Cloud Repo (`--repo`, GitHub/GitLab/Gitea)**: layered `.gitignore` tracks **only explicitly shared sessions** (never source code or private sessions), with **one permanent branch per host** (`host/<host_id>`, never deleted) merged `--no-ff` into `main`.
-  - **Pre-Push Secret Redaction**: runs on *every* sync backend (`local`, `s3`, and `git`), stripping API keys, GitHub/AWS/GCP tokens, PEM keys, and giant tool blobs before writing—never touching original local files.
-- **Cross-Machine & Cross-Agent Handoff**:
-  - Computes a privacy-safe **4-dimension `EnvDiff`** (`OS/Shell`, `Git Repo/Branch/Dirty`, `MCP Servers`, `Skills/Rules/Workflows`).
-  - Renders an indexed read-only `transcript.md` + concise `handoff.md` with grounding rules and optional **`PreHandoff` compatibility hooks**.
-  - Hands off seamlessly from any source agent to any target agent (`agx handoff <id> --to codex`).
-
----
-
-## Architecture Overview
-
-```mermaid
-flowchart TB
-    subgraph Agents["Native Agent Storage (Strictly Read-Only)"]
-        A1["Claude Code<br/>~/.claude/projects"]
-        A2["Codex CLI<br/>~/.codex/sessions"]
-        A3["Cline CLI<br/>~/.cline/data/sessions"]
-        A4["Kiro / Gemini CLI"]
-    end
-
-    subgraph Core["agx Core Engine (Rust Single Binary)"]
-        C1["AgentAdapter Registry<br/>Normalized Session & Message Model"]
-        C2["Pre-Push Secret Redactor<br/>& 4-Dim EnvDiff Engine"]
-        C3["Git Sync Engine<br/>Layered .gitignore · host/* Branches"]
-        C4["Handoff Engine<br/>handoff.md + transcript.md + PreHandoff Hook"]
-    end
-
-    subgraph UX["k9s-Style Ratatui TUI & CLI"]
-        U1["Sessions / Dirs / Preview / Handoff Pre-flight"]
-        U2["Auto cd + Same-Agent Resume or Cross-Agent Handoff"]
-    end
-
-    A1 & A2 & A3 & A4 --> C1
-    C1 --> C2 --> C3 --> U1
-    C1 --> C4 --> U1 --> U2
-```
+- **Unified Multi-Agent Discovery & Open Adapter Spec**:
+  - Built-in read-only adapters for **Claude Code**, **Codex CLI**, **Cline CLI**, **Kiro**, and **Gemini CLI**.
+  - **Declarative & Plugin External Adapters** (`~/.agx/adapters/*.toml`): integrate **Cursor**, **Windsurf**, **Aider**, **OpenCode**, or custom tools via TOML specs (`json_array`, `json_object`, `jsonl`, `markdown`, read-only `sqlite`) or external plugin commands—reference templates in `docs/adapters/`.
+  - **Open Agent Session JSON Schema v1**: published in `docs/schemas/agent-session.v1.schema.json` (`agx schema`, `agx export <id> --format canonical`).
+- **Local MCP Server (`agx mcp`)**:
+  - Exposes `search_sessions`, `get_handoff`, `read_transcript_range`, and `list_branches` over JSON-RPC 2.0 stdio so coding agents can autonomously query and retrieve targeted session turns across tools (`agx mcp --workspace <path>`).
+- **Zero-Touch Lifecycle Hooks & Offline-First Auto-Distillation (`agx hook`)**:
+  - Native integrations for **Claude Code** (`Stop`, `SessionEnd`), **Cline** (`TaskComplete`), and **Codex** (`stop`, `notify`), with copy-pasteable snippets (`agx hook snippet <agent>`).
+  - Non-blocking file queue (`~/.agx/hook-queue/`) + background worker extracts concise summaries, **Decisions**, **Lessons**, and tags completely offline by default (optional user-configured HTTP LLM endpoint), and evaluates rule-based auto-sync.
+- **Git-like Session Fork, Diff & Time-Travel (`agx fork`, `agx diff`, `agx branches`, `agx checkout`)**:
+  - Fork any session or branch from turn `N` into isolated branches under `~/.agx/forks/`—native agent directories remain strictly read-only.
+  - Compare divergent turns, decisions, lessons, touched files, tools, and `EnvDiff` across branches or `@turn` time-travel slices (`agx diff left@2 right`).
+- **Completely Offline Hybrid Search & Knowledge Distillation (`agx index`, `agx search`, `agx distill`)**:
+  - Local SQLite FTS5 (`bm25()`) + deterministic 256-dim signed-hash semantic embeddings combined via Reciprocal Rank Fusion (`hybrid` | `bm25` | `semantic`) in `~/.agx/index.db`.
+  - Distill multiple troubleshooting sessions into reusable **`SKILL.md`** files or operational **`RUNBOOK.md`** guides under `~/.agx/distilled/`.
+- **End-to-End Zero-Knowledge Encryption & Turn-Trimmed Sharing**:
+  - **Turn-Trimmed Sharing**: share only selected excerpts (`agx share <id> --turns 3..7`) via canonical messages.
+  - **Pre-Push Secret Redaction**: strips API keys, GitHub/AWS/GCP tokens, PEM keys, and large base64 blobs on *every* sync backend (`local`, `s3`, `git`) before encryption or upload.
+  - **Client-Side E2EE**: XChaCha20-Poly1305 AEAD + Argon2id KDF encrypts both transcripts (`messages.agxenc`) and metadata (`encrypted_meta` in `meta.json`), keeping zero plaintext at rest in remote/sync storage.
+- **k9s-Style Ratatui TUI**:
+  - Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar (`:search`, `:branches`, `:fork`, `:pull`, `:push`), directory drill-down (`p`), `[LOCKED]` indicator for ununlocked E2EE sessions, Describe view (`d`) with Decisions/Lessons, and Handoff Pre-flight (`H`).
 
 ---
 
@@ -75,38 +55,29 @@ cargo build --release
 # Launch k9s-style TUI across all local coding agents
 agx
 
-# List discovered sessions in plain text or JSON
-agx find
-agx find --json
+# Offline hybrid search & knowledge distillation
+agx index
+agx search "oauth refresh" --mode hybrid
+agx distill "oauth refresh" --format skill --name oauth-debug
 
-# Option A: Sync via local / cloud-mounted folder (iCloud, Dropbox, OneDrive, Syncthing, NAS)
-agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
+# Git-like session fork, diff & checkout
+agx fork <session_id> --from-turn 4 --name alt-fix --to codex --handoff
+agx branches
+agx diff <session_id>@4 alt-fix
+agx checkout alt-fix --to codex --copy
 
-# Option B: Sync via Cloudflare R2 / AWS S3 / MinIO (credentials via AWS_ACCESS_KEY_ID & AWS_SECRET_ACCESS_KEY)
-agx config --s3-bucket my-agx-sessions \
-  --s3-endpoint https://<account_id>.r2.cloudflarestorage.com \
-  --s3-region auto --s3-prefix agx --host-name mac-studio
-# (For standard AWS S3, omit --s3-endpoint and set e.g. --s3-region us-east-1)
+# Local MCP Server (stdio JSON-RPC 2.0)
+agx mcp --workspace /path/to/repo
 
-# Option C: Sync via private Git repository (GitHub / GitLab / Gitea)
-agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
+# Lifecycle hooks (print read-only config snippet or check queue status)
+agx hook snippet claude-code
+agx hook status
 
-# Switch active backend anytime
-agx config --backend s3      # or --backend local | --backend git
+# Turn-trimmed sharing + client-side E2EE
+agx config --e2ee true --passphrase-env AGX_E2EE_PASSPHRASE
+agx share <session_id> --turns 2..8 --push
 
-# Share a session & Pull / Push
-agx share <session_id> --push
-agx pull
-agx push
-
-# Cross-Agent Handoff (e.g. Claude Code -> Codex CLI)
-agx handoff <session_id> --to codex --launch
+# Export schema-validated canonical JSON
+agx schema
+agx export <session_id> --turns 1..5 --format canonical
 ```
-
----
-
-## Roadmap
-
-- **v0.1.0 (Scaffold & MVP)**: Core `AgentAdapter` trait, Claude Code / Codex / Cline / Kiro / Gemini adapters, Ratatui k9s TUI, Git per-host branch sync, Pre-Push redaction, Cross-Agent Handoff Pack.
-- **v0.2.0**: Native `TaskComplete` / `Stop` Hook auto-summarization & auto-sync across Claude Code, Cline, and Codex.
-- **v0.3.0**: Community adapter plugins & Homebrew / Winget / Cargo distribution.

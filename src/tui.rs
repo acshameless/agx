@@ -1,12 +1,15 @@
 use crate::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
 use crate::config::{load_config, sanitize_host_id, AgxConfig};
 use crate::env_diff::{collect_env_fingerprint, compute_env_diff, shorten_path};
+use crate::fork::{checkout_branch, fork_session, list_branches, resolve_branch, ForkBranchMeta};
 use crate::handoff::{
     auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, launch_handoff_interactive,
     resume_local_session,
 };
+use crate::index::{SearchFilter, SearchIndex, SearchMode};
+use crate::mcp::sync_full_search_index;
 use crate::model::{EnvDiff, EnvFingerprint, NormalizedMessage, Session, SyncState};
-use crate::store::{load_store, save_store, store_key, CachedSessionMeta};
+use crate::store::{load_store, store_key, update_store, CachedSessionMeta};
 use crate::sync::{mark_session_shared, sync_pull, sync_push};
 use anyhow::Result;
 use chrono::Utc;
@@ -59,6 +62,7 @@ pub enum ViewMode {
     Dirs,
     Describe,
     Handoff,
+    Branches,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,10 +130,13 @@ pub struct TuiApp {
     pub scope_filter: ScopeFilter,
     pub agent_filter_idx: usize,
     pub cwd_filter: Option<String>,
+    pub search_filter_ids: Option<BTreeSet<String>>,
     pub status_msg: String,
     pub status_is_err: bool,
     // Describe view cache
     pub describe_msgs: Vec<NormalizedMessage>,
+    pub describe_decisions: Vec<String>,
+    pub describe_lessons: Vec<String>,
     pub describe_scroll: u16,
     // Preview drawer cache
     pub preview_sid: String,
@@ -138,6 +145,9 @@ pub struct TuiApp {
     pub handoff_target_idx: usize,
     pub handoff_target_cwd: String,
     pub handoff_diff: EnvDiff,
+    // Branches view state
+    pub branches: Vec<ForkBranchMeta>,
+    pub branch_state: TableState,
 }
 
 impl TuiApp {
@@ -166,9 +176,12 @@ impl TuiApp {
             scope_filter: ScopeFilter::All,
             agent_filter_idx: 0,
             cwd_filter: initial_cwd,
+            search_filter_ids: None,
             status_msg: "Ready — press ? for keybindings".into(),
             status_is_err: false,
             describe_msgs: Vec::new(),
+            describe_decisions: Vec::new(),
+            describe_lessons: Vec::new(),
             describe_scroll: 0,
             preview_sid: String::new(),
             preview_msgs: Vec::new(),
@@ -177,6 +190,8 @@ impl TuiApp {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             handoff_diff: EnvDiff::default(),
+            branches: Vec::new(),
+            branch_state: TableState::default(),
         };
         app.rebuild_dirs();
         app.apply_filters();
@@ -255,6 +270,11 @@ impl TuiApp {
                 let sc = s.cwd.replace('\\', "/").to_lowercase();
                 let cc = cf.replace('\\', "/").to_lowercase();
                 if !sc.starts_with(&cc) && sc != cc {
+                    continue;
+                }
+            }
+            if let Some(ref ids) = self.search_filter_ids {
+                if !ids.contains(&s.id) {
                     continue;
                 }
             }
@@ -369,6 +389,7 @@ impl TuiApp {
             ViewMode::Dirs => self.handle_dirs_key(key),
             ViewMode::Describe => self.handle_describe_key(key),
             ViewMode::Handoff => self.handle_handoff_key(key),
+            ViewMode::Branches => self.handle_branches_key(key),
         }
     }
 
@@ -431,6 +452,7 @@ impl TuiApp {
             "all" => {
                 self.scope_filter = ScopeFilter::All;
                 self.cwd_filter = None;
+                self.search_filter_ids = None;
                 self.agent_filter_idx = 0;
                 self.apply_filters();
                 self.set_status("Showing all sessions", false);
@@ -488,7 +510,77 @@ impl TuiApp {
                 }
                 Err(e) => self.set_status(format!("Push failed: {e}"), true),
             },
-            _ => self.set_status(format!("Unknown command :{cmd} (try :pull :push :shared :dirs :agent :q)"), true),
+            "search" => {
+                let query = parts[1..].join(" ");
+                if query.trim().is_empty() {
+                    self.search_filter_ids = None;
+                    self.view = ViewMode::Sessions;
+                    self.apply_filters();
+                    self.refresh_preview_cache();
+                    self.set_status("Cleared search filter", false);
+                } else {
+                    match SearchIndex::open_default() {
+                        Ok(idx) => {
+                            let _ = sync_full_search_index(&idx, &self.host_id, true, false);
+                            match idx.search(&query, SearchMode::Hybrid, &SearchFilter::default(), 50) {
+                                Ok(hits) => {
+                                    let ids: BTreeSet<String> = hits.iter().map(|h| h.id.clone()).collect();
+                                    let n = ids.len();
+                                    self.search_filter_ids = Some(ids);
+                                    self.view = ViewMode::Sessions;
+                                    self.apply_filters();
+                                    self.refresh_preview_cache();
+                                    self.set_status(format!("Search `{query}`: {n} hit(s)"), false);
+                                }
+                                Err(e) => self.set_status(format!("Search failed: {e}"), true),
+                            }
+                        }
+                        Err(e) => self.set_status(format!("Index open failed: {e}"), true),
+                    }
+                }
+            }
+            "branches" => match list_branches(None) {
+                Ok(branches) => {
+                    let n = branches.len();
+                    self.branches = branches;
+                    if self.branches.is_empty() {
+                        self.branch_state.select(None);
+                    } else {
+                        self.branch_state.select(Some(0));
+                    }
+                    self.view = ViewMode::Branches;
+                    self.set_status(format!("Forked branches ({n})"), false);
+                }
+                Err(e) => self.set_status(format!("Failed to list branches: {e}"), true),
+            },
+            "fork" => {
+                let Some(turn_str) = parts.get(1) else {
+                    self.set_status("Usage: :fork <turn> <branch_name>", true);
+                    return None;
+                };
+                let Some(name) = parts.get(2) else {
+                    self.set_status("Usage: :fork <turn> <branch_name>", true);
+                    return None;
+                };
+                let Ok(turn) = turn_str.parse::<usize>() else {
+                    self.set_status(format!("Invalid turn `{turn_str}`"), true);
+                    return None;
+                };
+                let Some(s) = self.selected_session().cloned() else {
+                    self.set_status("No session selected to fork", true);
+                    return None;
+                };
+                match fork_session(&s.id, turn, name, None, None, true) {
+                    Ok(meta) => {
+                        self.set_status(
+                            format!("Forked `{}` at turn {} -> {}", meta.name, meta.fork_turn, meta.branch_id),
+                            false,
+                        );
+                    }
+                    Err(e) => self.set_status(format!("Fork failed: {e}"), true),
+                }
+            }
+            _ => self.set_status(format!("Unknown command :{cmd} (try :search :branches :fork :pull :push :shared :dirs :agent :q)"), true),
         }
         None
     }
@@ -522,20 +614,24 @@ impl TuiApp {
                         }
                     }
                     let summary = words.join(" ");
-                    let mut store = load_store();
                     let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
-                    let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
-                    if !summary.is_empty() {
-                        entry.summary = summary.clone();
-                        entry.source = "manual".into();
-                    }
-                    if !tags.is_empty() {
-                        entry.tags = tags.clone();
-                    }
-                    entry.cwd = s.cwd.clone();
-                    entry.mtime = s.mtime;
-                    entry.updated_at = Utc::now().to_rfc3339();
-                    match save_store(&store) {
+                    let summary_val = summary.clone();
+                    let tags_val = tags.clone();
+                    let s_cwd = s.cwd.clone();
+                    let s_mtime = s.mtime;
+                    match update_store(|store| {
+                        let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+                        if !summary_val.is_empty() {
+                            entry.summary = summary_val;
+                            entry.source = "manual".into();
+                        }
+                        if !tags_val.is_empty() {
+                            entry.tags = tags_val;
+                        }
+                        entry.cwd = s_cwd;
+                        entry.mtime = s_mtime;
+                        entry.updated_at = Utc::now().to_rfc3339();
+                    }) {
                         Ok(_) => {
                             // Update in-memory immediately
                             if let Some(row) = self.table_state.selected() {
@@ -590,11 +686,13 @@ impl TuiApp {
             KeyCode::Esc => {
                 if self.cwd_filter.is_some()
                     || !self.filter_text.is_empty()
+                    || self.search_filter_ids.is_some()
                     || self.scope_filter != ScopeFilter::All
                     || self.agent_filter_idx != 0
                 {
                     self.cwd_filter = None;
                     self.filter_text.clear();
+                    self.search_filter_ids = None;
                     self.scope_filter = ScopeFilter::All;
                     self.agent_filter_idx = 0;
                     self.apply_filters();
@@ -623,6 +721,23 @@ impl TuiApp {
             KeyCode::Char('d') => {
                 if let Some(s) = self.selected_session().cloned() {
                     self.describe_msgs = parse_messages_for_session(&s);
+                    let store = load_store();
+                    let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
+                    if let Some(meta) = store.get(&k) {
+                        self.describe_decisions = meta.decisions.clone();
+                        self.describe_lessons = meta.lessons.clone();
+                    } else if s.status == "fork" {
+                        if let Ok(bmeta) = resolve_branch(&s.id) {
+                            self.describe_decisions = bmeta.decisions;
+                            self.describe_lessons = bmeta.lessons;
+                        } else {
+                            self.describe_decisions.clear();
+                            self.describe_lessons.clear();
+                        }
+                    } else {
+                        self.describe_decisions.clear();
+                        self.describe_lessons.clear();
+                    }
                     self.describe_scroll = 0;
                     self.view = ViewMode::Describe;
                 }
@@ -663,14 +778,18 @@ impl TuiApp {
             KeyCode::Char('f') => {
                 if let Some(s) = self.selected_session().cloned() {
                     let next_fav = !s.favorite;
-                    let mut store = load_store();
                     let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
-                    let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
-                    entry.favorite = next_fav;
-                    entry.cwd = s.cwd.clone();
-                    entry.mtime = s.mtime;
-                    entry.updated_at = Utc::now().to_rfc3339();
-                    if save_store(&store).is_ok() {
+                    let s_cwd = s.cwd.clone();
+                    let s_mtime = s.mtime;
+                    if update_store(|store| {
+                        let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+                        entry.favorite = next_fav;
+                        entry.cwd = s_cwd;
+                        entry.mtime = s_mtime;
+                        entry.updated_at = Utc::now().to_rfc3339();
+                    })
+                    .is_ok()
+                    {
                         if let Some(row) = self.table_state.selected() {
                             if let Some(&idx) = self.filtered_indices.get(row) {
                                 if let Some(target) = self.all_sessions.get_mut(idx) {
@@ -857,6 +976,48 @@ impl TuiApp {
         None
     }
 
+    fn handle_branches_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Char('q') => return Some(TuiAction::Quit),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Esc => self.view = ViewMode::Sessions,
+            KeyCode::Down | KeyCode::Char('j') => {
+                if !self.branches.is_empty() {
+                    let next = (self.branch_state.selected().unwrap_or(0) + 1)
+                        .min(self.branches.len() - 1);
+                    self.branch_state.select(Some(next));
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if !self.branches.is_empty() {
+                    let prev = self.branch_state.selected().unwrap_or(0).saturating_sub(1);
+                    self.branch_state.select(Some(prev));
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(idx) = self.branch_state.selected() {
+                    if let Some(b) = self.branches.get(idx) {
+                        match checkout_branch(&b.branch_id, None, None) {
+                            Ok(pack) => {
+                                self.set_status(
+                                    format!(
+                                        "Checked out {} -> {}",
+                                        b.branch_id,
+                                        pack.handoff_md_path.display()
+                                    ),
+                                    false,
+                                );
+                            }
+                            Err(e) => self.set_status(format!("Checkout failed: {e}"), true),
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
     fn move_session_selection(&mut self, delta: isize) {
         if self.filtered_indices.is_empty() {
             return;
@@ -904,6 +1065,7 @@ impl TuiApp {
             ViewMode::Dirs => self.render_dirs_view(f, main_area),
             ViewMode::Describe => self.render_describe_view(f, main_area),
             ViewMode::Handoff => self.render_handoff_view(f, main_area),
+            ViewMode::Branches => self.render_branches_view(f, main_area),
         }
 
         self.render_footer(f, footer_area);
@@ -1087,8 +1249,13 @@ impl TuiApp {
                 } else {
                     s.raw_title.as_str()
                 };
-                let title_full = if s.tags.is_empty() {
+                let title_with_lock = if s.status == "locked" && !title_base.contains("[LOCKED]") {
+                    format!("[LOCKED] {title_base}")
+                } else {
                     title_base.to_string()
+                };
+                let title_full = if s.tags.is_empty() {
+                    title_with_lock
                 } else {
                     let t = s
                         .tags
@@ -1096,15 +1263,16 @@ impl TuiApp {
                         .map(|x| format!("#{x}"))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    format!("{title_base}  {t}")
+                    format!("{title_with_lock}  {t}")
                 };
+                let title_color = if s.status == "locked" { C_CORAL } else { C_TEXT };
                 let ws = shorten_path(&s.cwd);
                 let upd = compact_time(&s.updated_at);
                 Row::new(vec![
                     Cell::from(sh_glyph).style(Style::default().fg(sh_color)),
                     fav_cell,
                     agent_cell,
-                    Cell::from(title_full).style(Style::default().fg(C_TEXT)),
+                    Cell::from(title_full).style(Style::default().fg(title_color)),
                     Cell::from(ws).style(Style::default().fg(C_MUTED)),
                     Cell::from(s.host.clone()).style(Style::default().fg(if s.is_remote { C_VIOLET } else { C_DIM })),
                     Cell::from(upd).style(Style::default().fg(C_DIM)),
@@ -1340,6 +1508,41 @@ impl TuiApp {
                     ),
                 ]));
             }
+            if s.status == "locked" {
+                lines.push(Line::from(vec![
+                    Span::styled("Status:  ", Style::default().fg(C_DIM)),
+                    Span::styled(
+                        "[LOCKED] E2EE key required to decrypt transcript and metadata",
+                        Style::default().fg(C_CORAL).add_modifier(Modifier::BOLD),
+                    ),
+                ]));
+            }
+            if !self.describe_decisions.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "Decisions:",
+                    Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+                )));
+                for d in &self.describe_decisions {
+                    lines.push(Line::from(Span::styled(
+                        format!("  • {d}"),
+                        Style::default().fg(C_TEXT),
+                    )));
+                }
+            }
+            if !self.describe_lessons.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "Lessons:",
+                    Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD),
+                )));
+                for l in &self.describe_lessons {
+                    lines.push(Line::from(Span::styled(
+                        format!("  • {l}"),
+                        Style::default().fg(C_TEXT),
+                    )));
+                }
+            }
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!("── Transcript ({} messages) ─────────────────────────", self.describe_msgs.len()),
@@ -1483,12 +1686,68 @@ impl TuiApp {
         f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
     }
 
+    fn render_branches_view(&mut self, f: &mut Frame, area: Rect) {
+        let header = Row::new(vec![
+            Cell::from("BRANCH_ID"),
+            Cell::from("NAME"),
+            Cell::from("PARENT"),
+            Cell::from("TURN"),
+            Cell::from("TARGET"),
+            Cell::from("TURNS"),
+            Cell::from("UPDATED"),
+        ])
+        .style(Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD));
+
+        let rows: Vec<Row> = self
+            .branches
+            .iter()
+            .map(|b| {
+                Row::new(vec![
+                    Cell::from(b.branch_id.clone()).style(Style::default().fg(C_TEXT)),
+                    Cell::from(b.name.clone()).style(Style::default().fg(C_EMERALD)),
+                    Cell::from(b.parent_id.clone()).style(Style::default().fg(C_MUTED)),
+                    Cell::from(b.fork_turn.to_string()).style(Style::default().fg(C_AMBER)),
+                    Cell::from(b.target_agent.clone()).style(Style::default().fg(agent_color(&b.target_agent))),
+                    Cell::from(b.turn_count.to_string()).style(Style::default().fg(C_CYAN)),
+                    Cell::from(compact_time(&b.updated_at)).style(Style::default().fg(C_DIM)),
+                ])
+            })
+            .collect();
+
+        let widths = [
+            Constraint::Percentage(26),
+            Constraint::Length(14),
+            Constraint::Percentage(20),
+            Constraint::Length(6),
+            Constraint::Length(12),
+            Constraint::Length(6),
+            Constraint::Length(12),
+        ];
+        let table = Table::new(rows, widths)
+            .header(header)
+            .block(
+                Block::default()
+                    .title(Span::styled(
+                        format!(" Forked Branches ({}) — Enter to checkout, Esc back ", self.branches.len()),
+                        Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                    ))
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(C_BORDER)),
+            )
+            .row_highlight_style(Style::default().bg(C_SEL_BG).add_modifier(Modifier::BOLD))
+            .highlight_symbol("▸ ");
+
+        f.render_stateful_widget(table, area, &mut self.branch_state);
+    }
+
     fn render_footer(&self, f: &mut Frame, area: Rect) {
         let crumb = match self.view {
             ViewMode::Sessions => " <sessions> ",
             ViewMode::Dirs => " <dirs> ",
             ViewMode::Describe => " <describe> ",
             ViewMode::Handoff => " <handoff> ",
+            ViewMode::Branches => " <branches> ",
         };
         let status_color = if self.status_is_err { C_CORAL } else { C_MUTED };
         let line = Line::from(vec![
@@ -1521,7 +1780,8 @@ impl TuiApp {
             Line::from("  R              Reload sessions        q          Quit"),
             Line::from(""),
             Line::from(Span::styled("k9s Command Mode (:)", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD))),
-            Line::from("  :pull  :push  :shared  :local  :remote  :all  :dirs  :here  :agent <id>  :q"),
+            Line::from("  :search <q>  :branches  :fork <turn> <name>  :pull  :push"),
+            Line::from("  :shared  :local  :remote  :all  :dirs  :here  :agent <id>  :q"),
             Line::from(""),
             Line::from(Span::styled("Press Esc or ? to close", Style::default().fg(C_DIM))),
         ];
@@ -1633,4 +1893,131 @@ pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::update_store;
+    use ratatui::backend::TestBackend;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_tui_locked_indicator_decisions_lessons_and_commands() {
+        let _guard = crate::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_home = std::env::var("HOME").ok();
+        let home = std::env::temp_dir().join(format!(
+            "agx_tui_m4_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&home);
+        let cc_dir = home.join(".claude/projects/demo");
+        fs::create_dir_all(&cc_dir).unwrap();
+        let ws = "/workspace/agx-tui-demo";
+
+        let jsonl = format!(
+            "{}\n{}\n",
+            serde_json::json!({"type": "user", "cwd": ws, "message": {"role": "user", "content": "Fix WAL lock"}}),
+            serde_json::json!({"type": "assistant", "cwd": ws, "message": {"role": "assistant", "content": "Decided to use WAL mode. Root cause was missing busy_timeout."}})
+        );
+        fs::write(cc_dir.join("cc-tui-1.jsonl"), jsonl).unwrap();
+        std::env::set_var("HOME", &home);
+
+        update_store(|st| {
+            st.insert(
+                "claude-code:cc-tui-1".into(),
+                CachedSessionMeta {
+                    summary: "WAL lock fix".into(),
+                    decisions: vec!["Decided to use WAL mode".into()],
+                    lessons: vec!["Root cause was missing busy_timeout".into()],
+                    ..Default::default()
+                },
+            );
+        })
+        .unwrap();
+
+        let mut sessions = discover_all_sessions("local-host", false, false);
+        sessions.push(Session {
+            id: "locked-1".into(),
+            agent: "codex".into(),
+            host: "remote-a".into(),
+            is_remote: true,
+            shared: true,
+            sync_state: SyncState::Remote,
+            raw_title: "[LOCKED: E2EE key required or invalid]".into(),
+            summary: String::new(),
+            tags: vec![],
+            favorite: false,
+            cwd: String::new(),
+            status: "locked".into(),
+            model: String::new(),
+            updated_at: "2026-12-16T01:00:00Z".into(),
+            mtime: 1.0,
+            messages_path: None,
+            touched_files: vec![],
+            used_tools: vec![],
+            env_fingerprint: None,
+            lineage: None,
+        });
+
+        let mut app = TuiApp::new(AgxConfig::default(), sessions, String::new(), None);
+        let key = |code: KeyCode| KeyEvent::new(code, KeyModifiers::NONE);
+
+        // 1. [LOCKED] indicator visible in session list
+        let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains("[LOCKED]"), "expected [LOCKED] in session list: {screen}");
+
+        // 2. Describe view shows distilled Decisions & Lessons for cc-tui-1
+        app.table_state.select(Some(0));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!(app.view, ViewMode::Describe);
+        term.draw(|f| app.draw(f)).unwrap();
+        let desc_screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(desc_screen.contains("Decisions:"), "missing Decisions in Describe");
+        assert!(desc_screen.contains("Decided to use WAL mode"));
+        assert!(desc_screen.contains("Lessons:"), "missing Lessons in Describe");
+        assert!(desc_screen.contains("Root cause was missing busy_timeout"));
+        app.handle_key(key(KeyCode::Esc));
+
+        // 3. :fork 2 exp-tui
+        app.handle_key(key(KeyCode::Char(':')));
+        for ch in "fork 2 exp-tui".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.status_msg.contains("Forked"), "status: {}", app.status_msg);
+
+        // 4. :branches switches to ViewMode::Branches and shows exp-tui
+        app.handle_key(key(KeyCode::Char(':')));
+        for ch in "branches".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.view, ViewMode::Branches);
+        term.draw(|f| app.draw(f)).unwrap();
+        let br_screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(br_screen.contains("exp-tui"));
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.view, ViewMode::Sessions);
+
+        // 5. :search WAL filters via offline hybrid SearchIndex
+        app.handle_key(key(KeyCode::Char(':')));
+        for ch in "search WAL".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.selected_session().unwrap().id, "cc-tui-1");
+
+        match old_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = fs::remove_dir_all(&home);
+        let _ = PathBuf::new();
+    }
 }

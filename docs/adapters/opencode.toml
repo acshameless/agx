@@ -1,0 +1,26 @@
+# Reference Declarative Adapter for OpenCode
+# Copy to ~/.agx/adapters/opencode.toml and customize discovery_roots as needed.
+
+kind = "declarative"
+id = "opencode"
+display_name = "OpenCode"
+discovery_roots = [
+  "~/.local/share/opencode/storage/session",
+  "~/.opencode/sessions"
+]
+file_extensions = ["json"]
+format = "json_object"
+
+id_pointer = "/id"
+cwd_pointer = "/directory"
+title_pointer = "/title"
+model_pointer = "/model"
+messages_pointer = "/messages"
+role_field = "role"
+text_field = "content"
+tools_field = "tools"
+
+user_roles = ["user", "human"]
+assistant_roles = ["assistant", "model"]
+resume_command = ["opencode", "--session", "{id}"]
+launch_command = ["opencode"]

@@ -1,0 +1,45 @@
+# Reference Declarative Adapter for Cursor IDE / Cursor Agent
+# Copy to ~/.agx/adapters/cursor.toml and customize discovery_roots / SQLite schema if needed.
+# SQLite adapters are ALWAYS opened strictly read-only (SQLITE_OPEN_READ_ONLY + ?immutable=1 fallback).
+
+kind = "declarative"
+id = "cursor"
+display_name = "Cursor"
+discovery_roots = [
+  "~/Library/Application Support/Cursor/User/globalStorage",
+  "~/.config/Cursor/User/globalStorage",
+  "~/.cursor/sessions"
+]
+file_extensions = ["vscdb", "db", "sqlite"]
+filename_glob = "*.vscdb"
+format = "sqlite"
+
+# SQLite Query Contract:
+# 1. sqlite_session_query MUST return 5 columns: (id, cwd, title, model, updated_at)
+sqlite_session_query = """
+SELECT
+  key AS id,
+  '' AS cwd,
+  substr(value, 1, 80) AS title,
+  'cursor' AS model,
+  '' AS updated_at
+FROM ItemTable
+WHERE key LIKE 'composerData:%'
+"""
+
+# 2. sqlite_message_query binds ?1 = session_id and MUST return 4 columns: (role, text, tools, mode)
+sqlite_message_query = """
+SELECT
+  role,
+  text,
+  tools,
+  mode
+FROM cursor_messages
+WHERE session_id = ?1
+ORDER BY seq ASC
+"""
+
+user_roles = ["user", "human"]
+assistant_roles = ["assistant", "model", "ai"]
+resume_command = ["cursor", "{cwd}"]
+launch_command = ["cursor"]
