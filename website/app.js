@@ -1,12 +1,29 @@
 const COPY = {
   zh: {
+    navScenarios: "核心场景",
     navWorkflow: "核心能力",
     navStorage: "存储与加密",
     navInstall: "安装",
     navSpec: "开放规范",
-    heroTitle: "工程上下文，本该属于你",
-    heroCopy: "agx 是面向 AI 编程时代的本地优先上下文引擎。通过单一 Rust 二进制，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间检索、蒸馏、分叉、加密并流转你的推理资产。",
+    heroTitle: "Git 统一了代码，MCP 统一了工具，agx 统一推理上下文",
+    heroCopy: "面向多 Agent 编程时代的共享上下文总线。单一 Rust 静态二进制，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间检索、蒸馏、分叉、加密并流转你的工程推理资产。",
     heroCta: "开始使用 agx",
+    prismHeading: "五种 Agent，一条共享大脑总线",
+    prismDesc: "今天 agx 帮你管好、传好每一次 AI 编程推理；明天它是你所有 Coding Agent 背后的通用上下文交换层。",
+    scHeading: "从翻找历史，到让上下文自由流转",
+    scDesc: "真正高价值的不是聊天记录本身，而是推理脉络在不同设备、不同模型与团队成员之间的无缝接力。",
+    sc1Title: "跨设备无感接力",
+    sc1Body: "白天在公司 Linux 用 Claude Code 排查 K8s 网络问题，回家打开 MacBook 或 Windows，一键 Handoff 自动匹配本地代码仓并列出环境差异，无缝接着干。",
+    sc2Title: "跨 Agent 接力棒与模型套利",
+    sc2Body: "用 Claude Code 定位根因，配额告急或进入大批量重构时按 Tab 切给 Codex 写代码，再交由 Gemini CLI 或 Kiro 做长上下文全仓 Review，打破单厂商锁定。",
+    sc3Title: "团队级活的排障剧本",
+    sc3Body: "将棘手生产事故的排查过程脱敏后共享到团队 R2 / S3 或私有 Git，值班同事拉取后带着 EnvDiff 直接在自己机器复现与修复，不再重头踩坑。",
+    sc4Title: "代码评审的思维链附件",
+    sc4Body: "提交 PR 时附带按轮次裁剪的推理归档，Reviewer 不只看冷冰冰的 git diff，更能一眼看清为什么放弃方案 A 以及边界条件是如何验证的。",
+    sc5Title: "跨项目工程记忆回溯",
+    sc5Body: "半年后遇到似曾相识的 SQLite WAL 锁冲突或 OAuth 竞态，离线混合检索秒级找回当时的完整推理与解法，一键蒸馏为团队 SKILL.md。",
+    sc6Title: "Agent 自主跨工具回忆",
+    sc6Body: "将 agx 注册为本地 MCP Server，在 Codex 里直接询问昨天在 Claude Code 定下的接口方案，Agent 按需精准召回对应 Turn，共享你的工程记忆。",
     wbHint: "点击列表行实时预览 Decisions 与 Lessons，或切换标签体验跨 Agent Handoff 与 MCP 召回",
     wfHeading: "超越历史记录，构建跨工具记忆总线",
     wfDesc: "会话只是原始载体，真正有价值的是决策、教训、分支路径与可复用的工程知识。agx 让每一次推理都能被下一个 Agent 精准继承。",
@@ -93,13 +110,30 @@ const COPY = {
     }
   },
   en: {
+    navScenarios: "Scenarios",
     navWorkflow: "Capabilities",
     navStorage: "Storage & Privacy",
     navInstall: "Install",
     navSpec: "Open Spec",
-    heroTitle: "Engineering context belongs to you",
-    heroCopy: "agx is the local-first context engine for AI coding agents. One static Rust binary to search, distill, fork, encrypt, and move your reasoning assets across Claude Code, Codex, Cline, Kiro, and Gemini CLI.",
+    heroTitle: "Git unified code. MCP unified tools. agx unifies context.",
+    heroCopy: "The shared context bus for AI coding agents. One static Rust binary to search, distill, fork, encrypt, and move your reasoning assets across Claude Code, Codex, Cline, Kiro, and Gemini CLI.",
     heroCta: "Install agx",
+    prismHeading: "Five agents, one shared context bus",
+    prismDesc: "Today agx organizes and transfers every coding trail cleanly. Tomorrow it serves as the shared memory bus behind all your AI coding agents.",
+    scHeading: "From digging through logs to fluid context handoffs",
+    scDesc: "Raw chat logs fade fast. Real value comes when reasoning moves freely across machines, models, and teammates.",
+    sc1Title: "Cross-machine relay",
+    sc1Body: "Investigate a Kubernetes network bug in Claude Code on Linux at work, then run Handoff on macOS or Windows at home with automatic repo matching and EnvDiff.",
+    sc2Title: "Model and agent relay",
+    sc2Body: "Use Claude Code for root-cause analysis, switch to Codex with Tab for heavy refactoring, and hand off to Gemini CLI or Kiro for full-repo review with zero vendor lock-in.",
+    sc3Title: "Living team runbooks",
+    sc3Body: "Share redacted incident investigations via R2, S3, or private Git so on-call teammates pull the reasoning trail and reproduce fixes directly on their own environment.",
+    sc4Title: "PR reasoning attachments",
+    sc4Body: "Attach turn-trimmed reasoning trails alongside pull requests so reviewers understand rejected alternatives and edge-case checks, not just the final diff.",
+    sc5Title: "Long-term engineering memory",
+    sc5Body: "Recall how you solved a tricky SQLite WAL lock or OAuth race months later via offline hybrid search, or distill multiple trails into reusable SKILL.md playbooks.",
+    sc6Title: "Autonomous cross-tool recall",
+    sc6Body: "Expose agx as a local MCP server so Codex can query yesterday's Claude Code architecture decision and load only the exact turns it needs.",
     wbHint: "Click any row to inspect Decisions and Lessons live, or switch tabs to explore Handoff and MCP Recall",
     wfHeading: "Beyond chat logs: a shared memory bus for agents",
     wfDesc: "Chats are only raw input. What lasts are decisions, lessons, branching paths, and reusable skills. agx turns every reasoning trail into durable context any agent can inherit.",
@@ -510,6 +544,44 @@ if ("IntersectionObserver" in window && !window.matchMedia("(prefers-reduced-mot
       obs.observe(el);
     }
   });
+}
+
+// Subtle 2.5D pointer + scroll parallax (honors prefers-reduced-motion)
+if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const heroBg = document.getElementById("heroBackdrop");
+  const prismImg = document.getElementById("prismImg");
+  let targetX = 0;
+  let targetY = 0;
+  let curX = 0;
+  let curY = 0;
+
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      targetX = (e.clientX / window.innerWidth - 0.5) * -14;
+      targetY = (e.clientY / window.innerHeight - 0.5) * -10;
+    },
+    { passive: true }
+  );
+
+  const tickParallax = () => {
+    curX += (targetX - curX) * 0.08;
+    curY += (targetY - curY) * 0.08;
+    const scrollY = window.scrollY;
+    if (heroBg) {
+      const heroShift = Math.min(scrollY * 0.16, 110);
+      heroBg.style.transform = `translate3d(${curX.toFixed(2)}px, ${(curY + heroShift).toFixed(2)}px, 0) scale(1.07)`;
+    }
+    if (prismImg) {
+      const rect = prismImg.parentElement.getBoundingClientRect();
+      const progress = (window.innerHeight - rect.top) / (window.innerHeight + rect.height);
+      const clamped = Math.max(0, Math.min(1, progress));
+      const shiftPct = -9 + clamped * 9;
+      prismImg.style.transform = `translate3d(0, ${shiftPct.toFixed(2)}%, 0)`;
+    }
+    requestAnimationFrame(tickParallax);
+  };
+  requestAnimationFrame(tickParallax);
 }
 
 bindCopy("wfCopyBtn", () => COPY[currentLang].caps[currentCap].code);

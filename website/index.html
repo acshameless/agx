@@ -21,10 +21,10 @@
         <span class="brand-mark">agx</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="#scenarios" data-i18n="navScenarios">核心场景</a>
         <a href="#workflow" data-i18n="navWorkflow">核心能力</a>
         <a href="#storage" data-i18n="navStorage">存储与加密</a>
         <a href="#install" data-i18n="navInstall">安装</a>
-        <a href="#spec" data-i18n="navSpec">开放规范</a>
       </nav>
       <div class="header-actions">
         <div class="segmented" role="group" aria-label="Language switch">
@@ -37,13 +37,15 @@
   </header>
 
   <main id="top">
-    <section class="hero">
+    <section class="hero" id="heroStage">
+      <div class="hero-media" aria-hidden="true">
+        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg" alt="" width="1344" height="756" decoding="async" fetchpriority="high">
+        <div class="hero-vignette"></div>
+      </div>
       <div class="container hero-inner">
-        <h1 class="hero-title" data-i18n="heroTitle">工程上下文，本该属于你</h1>
-        <p class="hero-copy" data-i18n="heroCopy">agx 是面向 AI 编程时代的本地优先上下文引擎。通过单一 Rust 二进制，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间检索、蒸馏、分叉、加密并流转你的推理资产。</p>
-        <div class="hero-cta">
-          <a class="btn-primary" href="#install" data-i18n="heroCta">开始使用 agx</a>
-        </div>
+        <h1 class="hero-title" data-i18n="heroTitle">Git 统一了代码，MCP 统一了工具，agx 统一推理上下文</h1>
+        <p class="hero-copy" data-i18n="heroCopy">面向多 Agent 编程时代的共享上下文总线。单一 Rust 静态二进制，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间检索、蒸馏、分叉、加密并流转你的工程推理资产。</p>
+        <div class="hero-cta"><a class="btn-primary" href="#install" data-i18n="heroCta">开始使用 agx</a></div>
 
         <div class="workbench" id="workbench" tabindex="0" aria-label="Interactive agx TUI preview">
           <div class="wb-specular" aria-hidden="true"></div>
@@ -71,7 +73,57 @@
       </div>
     </section>
 
-    <section class="section reveal" id="workflow">
+    <section class="prism-band" id="prism">
+      <div class="container">
+        <div class="prism-stage">
+          <div class="prism-frame">
+            <img class="prism-img" id="prismImg" src="./assets/context-prism.jpg" alt="Five luminous optical streams converging through a dark crystal prism into one unified beam" width="1344" height="756" loading="lazy" decoding="async">
+            <div class="prism-fade" aria-hidden="true"></div>
+          </div>
+          <div class="prism-caption">
+            <h2 data-i18n="prismHeading">五种 Agent，一条共享大脑总线</h2>
+            <p class="section-desc" data-i18n="prismDesc">今天 agx 帮你管好、传好每一次 AI 编程推理；明天它是你所有 Coding Agent 背后的通用上下文交换层。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-elevated" id="scenarios">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="scHeading">从翻找历史，到让上下文自由流转</h2>
+          <p class="section-desc" data-i18n="scDesc">真正高价值的不是聊天记录本身，而是推理脉络在不同设备、不同模型与团队成员之间的无缝接力。</p>
+        </div>
+        <div class="scenario-grid">
+          <article class="scenario-item">
+            <h3 data-i18n="sc1Title">跨设备无感接力</h3>
+            <p data-i18n="sc1Body">白天在公司 Linux 用 Claude Code 排查 K8s 网络问题，回家打开 MacBook 或 Windows，一键 Handoff 自动匹配本地代码仓并列出环境差异，无缝接着干。</p>
+          </article>
+          <article class="scenario-item">
+            <h3 data-i18n="sc2Title">跨 Agent 接力棒与模型套利</h3>
+            <p data-i18n="sc2Body">用 Claude Code 定位根因，配额告急或进入大批量重构时按 Tab 切给 Codex 写代码，再交由 Gemini CLI 或 Kiro 做长上下文全仓 Review，打破单厂商锁定。</p>
+          </article>
+          <article class="scenario-item">
+            <h3 data-i18n="sc3Title">团队级活的排障剧本</h3>
+            <p data-i18n="sc3Body">将棘手生产事故的排查过程脱敏后共享到团队 R2 / S3 或私有 Git，值班同事拉取后带着 EnvDiff 直接在自己机器复现与修复，不再重头踩坑。</p>
+          </article>
+          <article class="scenario-item">
+            <h3 data-i18n="sc4Title">代码评审的思维链附件</h3>
+            <p data-i18n="sc4Body">提交 PR 时附带按轮次裁剪的推理归档，Reviewer 不只看冷冰冰的 git diff，更能一眼看清为什么放弃方案 A 以及边界条件是如何验证的。</p>
+          </article>
+          <article class="scenario-item">
+            <h3 data-i18n="sc5Title">跨项目工程记忆回溯</h3>
+            <p data-i18n="sc5Body">半年后遇到似曾相识的 SQLite WAL 锁冲突或 OAuth 竞态，离线混合检索秒级找回当时的完整推理与解法，一键蒸馏为团队 SKILL.md。</p>
+          </article>
+          <article class="scenario-item">
+            <h3 data-i18n="sc6Title">Agent 自主跨工具回忆</h3>
+            <p data-i18n="sc6Body">将 agx 注册为本地 MCP Server，在 Codex 里直接询问昨天在 Claude Code 定下的接口方案，Agent 按需精准召回对应 Turn，共享你的工程记忆。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="workflow">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="wfHeading">超越历史记录，构建跨工具记忆总线</h2>
@@ -104,7 +156,7 @@
       </div>
     </section>
 
-    <section class="section section-elevated reveal" id="storage">
+    <section class="section section-elevated" id="storage">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="stHeading">数据主权与零知识同步</h2>
@@ -161,7 +213,7 @@
       </div>
     </section>
 
-    <section class="section reveal" id="install">
+    <section class="section" id="install">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="inHeading">单一静态二进制，开箱即用</h2>
@@ -187,7 +239,7 @@
       </div>
     </section>
 
-    <section class="section section-elevated reveal" id="spec">
+    <section class="section section-elevated" id="spec">
       <div class="container">
         <div class="spec-grid">
           <div class="spec-copy">

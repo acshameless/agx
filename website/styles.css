@@ -175,13 +175,96 @@ pre {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Hero with architectural top radial glow */
+/* Hero with full-bleed Nano Banana 2.5D architectural stage */
 .hero {
   position: relative;
-  padding: clamp(3.25rem, 6.5vw, 5.75rem) 0 clamp(4rem, 7vw, 6.25rem);
+  padding: clamp(3.5rem, 7vw, 6.25rem) 0 clamp(4rem, 7vw, 6.25rem);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero-media {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hero-backdrop {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+  opacity: 0.78;
+  transform: scale(1.07);
+  will-change: transform;
+}
+
+.hero-vignette {
+  position: absolute;
+  inset: 0;
   background:
-    radial-gradient(65% 48% at 50% 0%, rgba(56, 189, 248, 0.14), transparent 72%),
-    radial-gradient(40% 30% at 50% 18%, rgba(255, 255, 255, 0.035), transparent 70%);
+    linear-gradient(180deg, rgba(9, 11, 16, 0.42) 0%, rgba(9, 11, 16, 0.18) 38%, rgba(9, 11, 16, 0.78) 82%, #090b10 100%),
+    radial-gradient(60% 45% at 50% 0%, rgba(56, 189, 248, 0.12), transparent 72%);
+}
+
+/* Iconic Optical Prism Band */
+.prism-band {
+  padding: clamp(1.5rem, 3.5vw, 3rem) 0 clamp(3rem, 5vw, 4.5rem);
+}
+
+.prism-stage {
+  position: relative;
+}
+
+.prism-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background-color: #07090d;
+  box-shadow: 0 32px 90px -32px rgba(0, 0, 0, 0.9);
+}
+
+.prism-img {
+  width: 100%;
+  height: 112%;
+  object-fit: cover;
+  object-position: center;
+  transform: translate3d(0, -4%, 0);
+  will-change: transform;
+  display: block;
+}
+
+.prism-fade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(9, 11, 16, 0.12) 0%, transparent 25%, rgba(9, 11, 16, 0.55) 86%, rgba(9, 11, 16, 0.88) 100%);
+  pointer-events: none;
+}
+
+.prism-caption {
+  margin-top: 1.75rem;
+  max-width: 60ch;
+}
+
+/* Scenarios editorial grid */
+.scenario-grid {
+  margin-top: 2.5rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.25rem 2.5rem;
+  padding-top: 2.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.scenario-item p {
+  margin: 0;
+  color: var(--muted);
 }
 
 .hero-inner {
@@ -193,12 +276,12 @@ pre {
 
 .hero-title {
   margin: 0;
-  max-width: 22ch;
+  max-width: 24ch;
   text-wrap: balance;
-  font-size: clamp(2.85rem, 5.8vw, 5.15rem);
+  font-size: clamp(2.5rem, 5.1vw, 4.45rem);
   font-weight: 700;
-  line-height: 1.04;
-  letter-spacing: -0.045em;
+  line-height: 1.08;
+  letter-spacing: -0.04em;
   background: linear-gradient(180deg, #ffffff 10%, #c6d0df 100%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -736,7 +819,8 @@ h3 {
 
   .wf-stage,
   .spec-grid,
-  .privacy-strip {
+  .privacy-strip,
+  .scenario-grid {
     grid-template-columns: 1fr;
     gap: 1.85rem;
   }
