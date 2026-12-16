@@ -1,135 +1,429 @@
-mod adapters;
-mod config;
-mod env_diff;
-mod handoff;
-mod model;
-mod redact;
-mod sync;
-mod tui;
-
-use anyhow::Result;
+use agx::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
+use agx::config::{load_config, sanitize_host_id, save_config};
+use agx::env_diff::shorten_path;
+use agx::handoff::{
+    auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, init_pre_handoff_hook,
+    launch_handoff_interactive,
+};
+use agx::model::Session;
+use agx::store::{load_store, save_store, store_key, CachedSessionMeta};
+use agx::sync::{mark_session_shared, sync_pull, sync_push, sync_status};
+use agx::tui::{agent_badge_label, run_tui};
+use anyhow::{anyhow, Result};
+use chrono::Utc;
 use clap::{Parser, Subcommand};
+use std::collections::BTreeMap;
 
-#[derive(Parser)]
+#[derive(Parser, Debug)]
 #[command(
     name = "agx",
     version,
-    about = "Agent Session eXchange (agx) - k9s-style TUI for Claude Code, Codex, Cline, Kiro & Gemini CLI"
+    about = "Agent Session eXchange (agx) — k9s-style TUI & CLI for discovering, sharing, and handing off AI coding agent sessions across machines and agents"
 )]
 struct Cli {
+    /// Optional shorthand: `.` for current workspace, or a keyword to open TUI pre-filtered
+    query: Option<String>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum Commands {
-    /// Launch k9s-style TUI or list sessions across all coding agents
+    /// Search sessions non-interactively (table or --json)
     Find {
-        /// Optional keyword filter
-        keyword: Option<String>,
-        /// Plain-text list output without TUI
-        #[arg(short, long)]
-        list: bool,
-        /// Include non-interactive / temporary noise sessions
-        #[arg(short, long)]
-        all: bool,
-    },
-    /// Configure GitHub sync repository and host identity
-    Config {
-        #[command(subcommand)]
-        action: ConfigAction,
-    },
-    /// Pull shared sessions from the configured GitHub sync repo
-    Pull,
-    /// Push shared sessions to permanent branch host/<host_id> and merge into main
-    Push,
-    /// Generate a Cross-Machine / Cross-Agent Handoff Pack (handoff.md + transcript.md)
-    Handoff {
-        /// Session ID to hand off
-        session_id: String,
-        /// Target agent (e.g. claude-code, codex, cline, kiro, gemini)
-        #[arg(long, default_value = "claude-code")]
-        to: String,
-        /// Target working directory (defaults to current directory)
+        query: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
         #[arg(long)]
         cwd: Option<String>,
+        #[arg(long)]
+        shared: bool,
+        #[arg(long)]
+        remote: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Group sessions by workspace directory
+    Dirs {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set custom summary and/or tags for a session
+    Rename {
+        session_id: String,
+        summary: String,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// Print normalized conversation preview for a session
+    Preview {
+        session_id: String,
+        #[arg(long, default_value_t = 12)]
+        limit: usize,
+    },
+    /// View or update ~/.agx/config.json
+    Config {
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        host_name: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long)]
+        redact: Option<bool>,
+    },
+    /// Mark a local session as opt-in shared (and push if --push or auto_sync)
+    Share {
+        session_id: String,
+        #[arg(long)]
+        push: bool,
+    },
+    /// Remove a local session from shared opt-in set (originals untouched)
+    Unshare {
+        session_id: String,
+        #[arg(long)]
+        push: bool,
+    },
+    /// Pull latest shared sessions from the configured Git sync repository
+    Pull,
+    /// Push shared sessions (with Pre-Push secret redaction) to permanent host/<id> branch & main
+    Push {
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Toggle auto_sync or inspect sync status
+    Sync {
+        /// on | off | status
+        #[arg(default_value = "status")]
+        action: String,
+    },
+    /// Generate a Cross-Machine / Cross-Agent Handoff Pack (handoff.md + transcript.md)
+    Handoff {
+        session_id: String,
+        /// Target agent: claude-code | codex | cline | kiro | gemini
+        #[arg(long)]
+        to: Option<String>,
+        /// Target working directory (auto-matched by git repo_anchor if omitted)
+        #[arg(long)]
+        cwd: Option<String>,
+        /// Launch target agent interactively after copying 2-line pointer prompt
+        #[arg(long)]
+        launch: bool,
+        /// Copy 2-line pointer prompt to clipboard
+        #[arg(long)]
+        copy: bool,
+        /// Print handoff.md path & diff summary only
+        #[arg(long)]
+        export: bool,
+    },
+    /// Manage agx compatibility hooks
+    Hook {
+        /// pre-handoff
+        kind: String,
+        /// init
+        #[arg(default_value = "init")]
+        action: String,
     },
 }
 
-#[derive(Subcommand)]
-enum ConfigAction {
-    /// Set a config value (repo | host-name | auto-sync | redact-secrets)
-    Set { key: String, value: String },
-    /// Show current configuration
-    Show,
+fn find_session<'a>(sessions: &'a [Session], query: &str) -> Result<&'a Session> {
+    if let Some(exact) = sessions.iter().find(|s| s.id == query) {
+        return Ok(exact);
+    }
+    let matches: Vec<&Session> = sessions
+        .iter()
+        .filter(|s| s.id.starts_with(query) || format!("{}:{}", s.agent, s.id) == query)
+        .collect();
+    match matches.len() {
+        1 => Ok(matches[0]),
+        0 => Err(anyhow!("Session not found: {query}")),
+        n => Err(anyhow!(
+            "Ambiguous session prefix `{query}` ({n} matches); specify full id or <agent>:<id>"
+        )),
+    }
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let mut cfg = config::load_config();
+    let mut cfg = load_config();
+    let host_id = sanitize_host_id(&cfg.host_name);
 
-    match cli.command {
-        Some(Commands::Config { action }) => match action {
-            ConfigAction::Set { key, value } => {
-                match key.to_lowercase().replace('-', "_").as_str() {
-                    "repo" => cfg.repo = value,
-                    "host_name" => cfg.host_name = config::sanitize_host_id(&value),
-                    "auto_sync" => cfg.auto_sync = matches!(value.as_str(), "1" | "true" | "on" | "yes"),
-                    "redact_secrets" => cfg.redact_secrets = matches!(value.as_str(), "1" | "true" | "on" | "yes"),
-                    other => anyhow::bail!("Unsupported config key: {other}"),
-                }
-                config::save_config(&cfg)?;
-                println!("[OK] Updated ~/.agx/config.json");
-            }
-            ConfigAction::Show => {
-                println!("{}", serde_json::to_string_pretty(&cfg)?);
-            }
-        },
-        Some(Commands::Pull) => {
-            println!("[OK] {}", sync::pull()?);
-        }
-        Some(Commands::Push) => {
-            println!("[OK] {}", sync::push()?);
-        }
-        Some(Commands::Handoff { session_id, to, cwd }) => {
-            let sessions = adapters::discover_all_local(&cfg.host_name, true);
-            let Some(target) = sessions.into_iter().find(|s| s.id == session_id) else {
-                anyhow::bail!("Session not found: {session_id}");
-            };
-            let target_cwd = cwd.unwrap_or_else(|| {
+    let Some(cmd) = cli.command else {
+        let (initial_filter, initial_cwd) = match cli.query.as_deref() {
+            Some(".") => (
+                String::new(),
                 std::env::current_dir()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            });
-            let pack = handoff::generate_handoff_pack(&target, &cfg.host_name, &to, &target_cwd)?;
-            println!("[OK] Handoff Pack ready: {}", pack.handoff_path.display());
-            println!("[OK] Archive ready     : {}", pack.transcript_path.display());
-            println!("[OK] Pointer prompt    : {}", pack.pointer_prompt);
-        }
-        Some(Commands::Find { keyword, list, all }) => {
-            let mut sessions = adapters::discover_all_local(&cfg.host_name, all);
-            if let Some(kw) = keyword {
-                let k = kw.to_lowercase();
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned()),
+            ),
+            Some(q) => (q.to_string(), None),
+            None => (String::new(), None),
+        };
+        return run_tui(initial_filter, initial_cwd);
+    };
+
+    match cmd {
+        Commands::Find {
+            query,
+            agent,
+            cwd,
+            shared,
+            remote,
+            json,
+        } => {
+            let mut sessions = discover_all_sessions(&host_id, false, true);
+            if let Some(a) = agent {
+                let al = a.to_lowercase();
+                sessions.retain(|s| s.agent.to_lowercase() == al || s.agent.starts_with(&al));
+            }
+            if let Some(c) = cwd {
+                let cl = c.replace('\\', "/").to_lowercase();
+                sessions.retain(|s| s.cwd.replace('\\', "/").to_lowercase().contains(&cl));
+            }
+            if shared {
+                sessions.retain(|s| s.shared);
+            }
+            if remote {
+                sessions.retain(|s| s.is_remote);
+            }
+            if let Some(q) = query {
+                let ql = q.to_lowercase();
                 sessions.retain(|s| {
-                    s.id.to_lowercase().contains(&k)
-                        || s.raw_title.to_lowercase().contains(&k)
-                        || s.summary.to_lowercase().contains(&k)
-                        || s.cwd.to_lowercase().contains(&k)
-                        || s.agent.to_lowercase().contains(&k)
+                    format!(
+                        "{} {} {} {} {} {}",
+                        s.id,
+                        s.agent,
+                        s.host,
+                        s.raw_title,
+                        s.summary,
+                        s.tags.join(" ")
+                    )
+                    .to_lowercase()
+                    .contains(&ql)
                 });
             }
-            if list {
-                for s in &sessions {
-                    println!("{} | {} | {} | {}", s.agent, s.id, s.cwd, s.raw_title);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&sessions)?);
+            } else {
+                println!(
+                    "{:<2} {:<7} {:<14} {:<40} {:<24} {}",
+                    "SH", "AGENT", "HOST", "SUMMARY", "WORKSPACE", "ID"
+                );
+                for s in sessions {
+                    let sh = if s.is_remote {
+                        "↓"
+                    } else if s.shared {
+                        "●"
+                    } else {
+                        " "
+                    };
+                    let title = if !s.summary.is_empty() {
+                        &s.summary
+                    } else {
+                        &s.raw_title
+                    };
+                    let title_short: String = title.chars().take(38).collect();
+                    let ws_short: String = shorten_path(&s.cwd).chars().take(22).collect();
+                    println!(
+                        "{:<2} {:<7} {:<14} {:<40} {:<24} {}",
+                        sh,
+                        agent_badge_label(&s.agent),
+                        s.host,
+                        title_short,
+                        ws_short,
+                        s.id
+                    );
                 }
-            } else if let Some(sel) = tui::run_tui(sessions, &cfg.host_name)? {
-                println!("Selected [{}] {} ({})", sel.agent, sel.id, sel.cwd);
             }
         }
-        None => {
-            let sessions = adapters::discover_all_local(&cfg.host_name, false);
-            if let Some(sel) = tui::run_tui(sessions, &cfg.host_name)? {
-                println!("Selected [{}] {} ({})", sel.agent, sel.id, sel.cwd);
+        Commands::Dirs { json } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let mut map: BTreeMap<String, usize> = BTreeMap::new();
+            for s in sessions {
+                let k = if s.cwd.is_empty() {
+                    "(no cwd)".into()
+                } else {
+                    s.cwd
+                };
+                *map.entry(k).or_insert(0) += 1;
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&map)?);
+            } else {
+                for (dir, count) in map {
+                    println!("{count:>4}  {}", shorten_path(&dir));
+                }
+            }
+        }
+        Commands::Rename {
+            session_id,
+            summary,
+            tags,
+        } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let s = find_session(&sessions, &session_id)?;
+            let mut store = load_store();
+            let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
+            let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+            entry.summary = summary.clone();
+            if !tags.is_empty() {
+                entry.tags = tags;
+            }
+            entry.source = "manual".into();
+            entry.cwd = s.cwd.clone();
+            entry.mtime = s.mtime;
+            entry.updated_at = Utc::now().to_rfc3339();
+            save_store(&store)?;
+            println!("Updated {}:{} -> {}", s.agent, s.id, summary);
+        }
+        Commands::Preview { session_id, limit } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let s = find_session(&sessions, &session_id)?;
+            let msgs = parse_messages_for_session(s);
+            println!(
+                "=== {} ({}) on {} | {} ===",
+                s.id,
+                agent_badge_label(&s.agent),
+                s.host,
+                shorten_path(&s.cwd)
+            );
+            let start = msgs.len().saturating_sub(limit);
+            for (idx, m) in msgs.iter().enumerate().skip(start) {
+                println!("\n[Turn {} · {}]", idx + 1, m.role.to_uppercase());
+                println!("{}", m.text.trim());
+            }
+        }
+        Commands::Config {
+            repo,
+            host_name,
+            branch,
+            redact,
+        } => {
+            let mut changed = false;
+            if let Some(r) = repo {
+                cfg.repo = r;
+                changed = true;
+            }
+            if let Some(h) = host_name {
+                cfg.host_name = sanitize_host_id(&h);
+                changed = true;
+            }
+            if let Some(b) = branch {
+                cfg.default_branch = b;
+                changed = true;
+            }
+            if let Some(rd) = redact {
+                cfg.redact_secrets = rd;
+                changed = true;
+            }
+            if changed {
+                save_config(&cfg)?;
+            }
+            println!("{}", serde_json::to_string_pretty(&cfg)?);
+        }
+        Commands::Share { session_id, push } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let s = find_session(&sessions, &session_id)?.clone();
+            mark_session_shared(&s, true, &host_id)?;
+            println!("Marked {}:{} as SHARED.", s.agent, s.id);
+            if push || cfg.auto_sync {
+                let refreshed = discover_all_sessions(&host_id, false, true);
+                let rep = sync_push(&cfg, &refreshed, false)?;
+                println!("{}", rep.message);
+            }
+        }
+        Commands::Unshare { session_id, push } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let s = find_session(&sessions, &session_id)?.clone();
+            mark_session_shared(&s, false, &host_id)?;
+            println!("Unmarked {}:{} from shared set (original file preserved).", s.agent, s.id);
+            if push || cfg.auto_sync {
+                let refreshed = discover_all_sessions(&host_id, false, true);
+                let rep = sync_push(&cfg, &refreshed, false)?;
+                println!("{}", rep.message);
+            }
+        }
+        Commands::Pull => {
+            let msg = sync_pull(&cfg)?;
+            println!("{msg}");
+        }
+        Commands::Push { dry_run } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let rep = sync_push(&cfg, &sessions, dry_run)?;
+            println!("{}", rep.message);
+            for b in rep.blocked {
+                eprintln!("BLOCKED: {b}");
+            }
+        }
+        Commands::Sync { action } => match action.to_lowercase().as_str() {
+            "on" => {
+                cfg.auto_sync = true;
+                save_config(&cfg)?;
+                println!("auto_sync enabled.");
+            }
+            "off" => {
+                cfg.auto_sync = false;
+                save_config(&cfg)?;
+                println!("auto_sync disabled.");
+            }
+            _ => {
+                let sessions = discover_all_sessions(&host_id, false, true);
+                let st = sync_status(&cfg, &sessions);
+                println!("Configured:      {}", st.configured);
+                println!("Repository:      {}", if st.repo.is_empty() { "(none)" } else { &st.repo });
+                println!("Host / Branch:   {} ({})", st.host_name, st.branch);
+                println!("Auto-Sync:       {}", st.auto_sync);
+                println!("Cloned Locally:  {}", st.repo_cloned);
+                println!("Shared Local:    {}", st.shared_local);
+                println!("Remote Shared:   {}", st.remote_sessions);
+            }
+        },
+        Commands::Handoff {
+            session_id,
+            to,
+            cwd,
+            launch,
+            copy,
+            export: _,
+        } => {
+            let sessions = discover_all_sessions(&host_id, false, true);
+            let s = find_session(&sessions, &session_id)?.clone();
+            let target_agent = to.unwrap_or_else(|| s.agent.clone());
+            if find_adapter(&target_agent).is_none() {
+                return Err(anyhow!(
+                    "Unsupported target agent `{target_agent}` (choose: claude-code, codex, cline, kiro, gemini)"
+                ));
+            }
+            let fallback_cwd = std::env::current_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let target_cwd = cwd.unwrap_or_else(|| auto_match_local_cwd(&s, &fallback_cwd));
+            let pack = generate_handoff_pack(&s, &host_id, &target_agent, &target_cwd)?;
+            println!("Handoff Pack: {}", pack.handoff_md_path.display());
+            println!("Transcript:   {}", pack.transcript_md_path.display());
+            println!("Target Agent: {}", pack.target_agent);
+            println!("Target CWD:   {}", pack.target_cwd);
+            println!(
+                "Env Diff:     {} critical, {} warn, {} info",
+                pack.diff.critical.len(),
+                pack.diff.warn.len(),
+                pack.diff.info.len()
+            );
+            if copy {
+                let how = copy_to_clipboard(&pack.pointer_prompt)?;
+                println!("Clipboard:    {how}");
+            }
+            if launch {
+                launch_handoff_interactive(&pack)?;
+            }
+        }
+        Commands::Hook { kind, action } => {
+            if kind == "pre-handoff" && action == "init" {
+                let path = init_pre_handoff_hook()?;
+                println!("Created PreHandoff hook template at: {}", path.display());
+            } else {
+                return Err(anyhow!("Usage: agx hook pre-handoff init"));
             }
         }
     }

@@ -1,8 +1,9 @@
-use crate::adapters::AgentAdapter;
+use crate::adapters::{is_noise_cwd, AgentAdapter};
 use crate::model::{NormalizedMessage, Session, SyncState};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -18,7 +19,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
         "Claude"
     }
 
-    fn discover_sessions(&self, host_id: &str, _include_noise: bool) -> Result<Vec<Session>> {
+    fn discover_sessions(&self, host_id: &str, include_noise: bool) -> Result<Vec<Session>> {
         let mut sessions = Vec::new();
         let Some(home) = dirs::home_dir() else {
             return Ok(sessions);
@@ -52,7 +53,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
                     .map(DateTime::<Utc>::from)
                     .unwrap_or_else(Utc::now);
 
-                let (cwd, raw_title, model) = peek_claude_jsonl(&path);
+                let (cwd, raw_title, model, used_tools, touched_files) = peek_claude_jsonl(&path);
+                if !include_noise && is_noise_cwd(&cwd) {
+                    continue;
+                }
                 sessions.push(Session {
                     id: sid.clone(),
                     agent: self.id().to_string(),
@@ -74,8 +78,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
                     updated_at: mtime_dt.to_rfc3339(),
                     mtime: mtime_dt.timestamp() as f64,
                     messages_path: Some(path),
-                    touched_files: Vec::new(),
-                    used_tools: Vec::new(),
+                    touched_files,
+                    used_tools,
                     env_fingerprint: None,
                     lineage: None,
                 });
@@ -101,13 +105,13 @@ impl AgentAdapter for ClaudeCodeAdapter {
             if role != "user" && role != "assistant" {
                 continue;
             }
-            let text = extract_content_text(msg.get("content"));
-            if !text.trim().is_empty() {
+            let (text, tools) = extract_content_and_tools(msg.get("content"));
+            if !text.trim().is_empty() || !tools.is_empty() {
                 out.push(NormalizedMessage {
                     role,
                     mode: None,
                     text,
-                    tools: Vec::new(),
+                    tools,
                 });
             }
         }
@@ -123,14 +127,17 @@ impl AgentAdapter for ClaudeCodeAdapter {
     }
 }
 
-fn peek_claude_jsonl(path: &Path) -> (String, String, String) {
+fn peek_claude_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<String>) {
     let Ok(raw) = fs::read_to_string(path) else {
-        return (String::new(), String::new(), String::new());
+        return (String::new(), String::new(), String::new(), Vec::new(), Vec::new());
     };
     let mut cwd = String::new();
     let mut title = String::new();
     let mut model = String::new();
-    for line in raw.lines().take(60) {
+    let mut tools = BTreeSet::new();
+    let mut files = BTreeSet::new();
+
+    for line in raw.lines().take(200) {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -148,30 +155,71 @@ fn peek_claude_jsonl(path: &Path) -> (String, String, String) {
                 model = m.to_string();
             }
         }
-        if title.is_empty() && v.get("type").and_then(|x| x.as_str()) == Some("user") {
-            let txt = extract_content_text(v.pointer("/message/content"));
+        let msg = v.get("message").unwrap_or(&v);
+        if title.is_empty()
+            && (v.get("type").and_then(|x| x.as_str()) == Some("user")
+                || msg.get("role").and_then(|x| x.as_str()) == Some("user"))
+        {
+            let (txt, _) = extract_content_and_tools(msg.get("content"));
             if let Some(first) = txt.lines().find(|l| !l.trim().is_empty()) {
                 title = first.trim().chars().take(100).collect();
             }
         }
+        if let Some(Value::Array(arr)) = msg.get("content") {
+            for b in arr {
+                if b.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                    if let Some(name) = b.get("name").and_then(|n| n.as_str()) {
+                        tools.insert(name.to_string());
+                    }
+                    if let Some(inp) = b.get("input").and_then(|i| i.as_object()) {
+                        for key in ["file_path", "path", "target_file"] {
+                            if let Some(fp) = inp.get(key).and_then(|x| x.as_str()) {
+                                if !fp.is_empty() {
+                                    let base = Path::new(fp)
+                                        .file_name()
+                                        .and_then(|f| f.to_str())
+                                        .unwrap_or(fp);
+                                    files.insert(base.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
-    (cwd, title, model)
+    (
+        cwd,
+        title,
+        model,
+        tools.into_iter().take(24).collect(),
+        files.into_iter().take(16).collect(),
+    )
 }
 
-fn extract_content_text(val: Option<&Value>) -> String {
+fn extract_content_and_tools(val: Option<&Value>) -> (String, Vec<String>) {
+    let mut texts = Vec::new();
+    let mut tools = Vec::new();
     match val {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|b| {
-                if b.get("type").and_then(|t| t.as_str()) == Some("text") {
-                    b.get("text").and_then(|t| t.as_str()).map(String::from)
-                } else {
-                    None
+        Some(Value::String(s)) => texts.push(s.clone()),
+        Some(Value::Array(arr)) => {
+            for b in arr {
+                match b.get("type").and_then(|t| t.as_str()) {
+                    Some("text") => {
+                        if let Some(t) = b.get("text").and_then(|t| t.as_str()) {
+                            texts.push(t.to_string());
+                        }
+                    }
+                    Some("tool_use") => {
+                        if let Some(name) = b.get("name").and_then(|n| n.as_str()) {
+                            tools.push(name.to_string());
+                        }
+                    }
+                    _ => {}
                 }
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
+            }
+        }
+        _ => {}
     }
+    (texts.join("\n"), tools)
 }

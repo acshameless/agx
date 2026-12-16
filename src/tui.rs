@@ -1,166 +1,1630 @@
-use crate::model::{Session, SyncState};
+use crate::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
+use crate::config::{load_config, sanitize_host_id, AgxConfig};
+use crate::env_diff::{collect_env_fingerprint, compute_env_diff, shorten_path};
+use crate::handoff::{
+    auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, launch_handoff_interactive,
+    resume_local_session,
+};
+use crate::model::{EnvDiff, EnvFingerprint, NormalizedMessage, Session, SyncState};
+use crate::store::{load_store, save_store, store_key, CachedSessionMeta};
+use crate::sync::{mark_session_shared, sync_pull, sync_push};
 use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode};
+use chrono::Utc;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
-use ratatui::Terminal;
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Table, TableState, Wrap,
+};
+use ratatui::{Frame, Terminal};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::Duration;
 
-/// Launch the k9s-style Ratatui TUI and return the selected session (if any).
-pub fn run_tui(sessions: Vec<Session>, host_name: &str) -> Result<Option<Session>> {
+// ── Refined Palette (Deep Slate + Electric Cyan + Semantic Accents) ──────────
+const C_CYAN: Color = Color::Rgb(56, 189, 248);
+const C_EMERALD: Color = Color::Rgb(52, 211, 153);
+const C_AMBER: Color = Color::Rgb(251, 191, 36);
+const C_CORAL: Color = Color::Rgb(248, 113, 113);
+const C_VIOLET: Color = Color::Rgb(167, 139, 250);
+const C_CLAUDE: Color = Color::Rgb(234, 138, 102);
+const C_GEMINI: Color = Color::Rgb(96, 165, 250);
+const C_TEXT: Color = Color::Rgb(226, 232, 240);
+const C_MUTED: Color = Color::Rgb(148, 163, 184);
+const C_DIM: Color = Color::Rgb(100, 116, 139);
+const C_BORDER: Color = Color::Rgb(58, 72, 94);
+const C_SEL_BG: Color = Color::Rgb(28, 49, 72);
+const C_BAR_BG: Color = Color::Rgb(18, 24, 34);
+const C_BADGE_FG: Color = Color::Rgb(12, 17, 24);
+
+const AGENT_CYCLE: &[&str] = &["all", "claude-code", "codex", "cline", "kiro", "gemini"];
+const TARGET_AGENTS: &[(&str, &str)] = &[
+    ("claude-code", "Claude"),
+    ("codex", "Codex"),
+    ("cline", "Cline"),
+    ("kiro", "Kiro"),
+    ("gemini", "Gemini"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Sessions,
+    Dirs,
+    Describe,
+    Handoff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    Normal,
+    Filter,
+    Command,
+    Rename,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeFilter {
+    All,
+    Shared,
+    Local,
+    Remote,
+}
+
+impl ScopeFilter {
+    fn label(&self) -> &'static str {
+        match self {
+            ScopeFilter::All => "all",
+            ScopeFilter::Shared => "shared",
+            ScopeFilter::Local => "local",
+            ScopeFilter::Remote => "remote",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum TuiAction {
+    Quit,
+    ResumeLocal(Session),
+    LaunchHandoff {
+        session: Session,
+        target_agent: String,
+        target_cwd: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct DirGroup {
+    pub cwd: String,
+    pub count: usize,
+    pub shared_count: usize,
+    pub agents: Vec<String>,
+    pub latest_updated: String,
+}
+
+pub struct TuiApp {
+    pub cfg: AgxConfig,
+    pub host_id: String,
+    pub all_sessions: Vec<Session>,
+    pub filtered_indices: Vec<usize>,
+    pub table_state: TableState,
+    pub dirs: Vec<DirGroup>,
+    pub dir_state: TableState,
+    pub view: ViewMode,
+    pub input_mode: InputMode,
+    pub show_help: bool,
+    pub show_preview: bool,
+    pub filter_text: String,
+    pub command_text: String,
+    pub rename_text: String,
+    pub scope_filter: ScopeFilter,
+    pub agent_filter_idx: usize,
+    pub cwd_filter: Option<String>,
+    pub status_msg: String,
+    pub status_is_err: bool,
+    // Describe view cache
+    pub describe_msgs: Vec<NormalizedMessage>,
+    pub describe_scroll: u16,
+    // Preview drawer cache
+    pub preview_sid: String,
+    pub preview_msgs: Vec<NormalizedMessage>,
+    // Handoff pre-flight state
+    pub handoff_target_idx: usize,
+    pub handoff_target_cwd: String,
+    pub handoff_diff: EnvDiff,
+}
+
+impl TuiApp {
+    pub fn new(
+        cfg: AgxConfig,
+        sessions: Vec<Session>,
+        initial_filter: String,
+        initial_cwd: Option<String>,
+    ) -> Self {
+        let host_id = sanitize_host_id(&cfg.host_name);
+        let mut app = Self {
+            cfg,
+            host_id,
+            all_sessions: sessions,
+            filtered_indices: Vec::new(),
+            table_state: TableState::default(),
+            dirs: Vec::new(),
+            dir_state: TableState::default(),
+            view: ViewMode::Sessions,
+            input_mode: InputMode::Normal,
+            show_help: false,
+            show_preview: true,
+            filter_text: initial_filter,
+            command_text: String::new(),
+            rename_text: String::new(),
+            scope_filter: ScopeFilter::All,
+            agent_filter_idx: 0,
+            cwd_filter: initial_cwd,
+            status_msg: "Ready — press ? for keybindings".into(),
+            status_is_err: false,
+            describe_msgs: Vec::new(),
+            describe_scroll: 0,
+            preview_sid: String::new(),
+            preview_msgs: Vec::new(),
+            handoff_target_idx: 0,
+            handoff_target_cwd: std::env::current_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            handoff_diff: EnvDiff::default(),
+        };
+        app.rebuild_dirs();
+        app.apply_filters();
+        app.refresh_preview_cache();
+        app
+    }
+
+    pub fn reload_sessions(&mut self) {
+        self.all_sessions = discover_all_sessions(&self.host_id, false, true);
+        self.rebuild_dirs();
+        self.apply_filters();
+        self.refresh_preview_cache();
+    }
+
+    pub fn selected_session(&self) -> Option<&Session> {
+        let row = self.table_state.selected()?;
+        let idx = *self.filtered_indices.get(row)?;
+        self.all_sessions.get(idx)
+    }
+
+    fn rebuild_dirs(&mut self) {
+        let mut map: BTreeMap<String, (usize, usize, BTreeSet<String>, String)> = BTreeMap::new();
+        for s in &self.all_sessions {
+            let key = if s.cwd.is_empty() {
+                "(no cwd)".to_string()
+            } else {
+                s.cwd.clone()
+            };
+            let entry = map
+                .entry(key)
+                .or_insert_with(|| (0, 0, BTreeSet::new(), String::new()));
+            entry.0 += 1;
+            if s.shared {
+                entry.1 += 1;
+            }
+            entry.2.insert(agent_badge_label(&s.agent).to_string());
+            if s.updated_at > entry.3 {
+                entry.3 = s.updated_at.clone();
+            }
+        }
+        let mut groups: Vec<DirGroup> = map
+            .into_iter()
+            .map(|(cwd, (count, shared_count, agents, latest_updated))| DirGroup {
+                cwd,
+                count,
+                shared_count,
+                agents: agents.into_iter().collect(),
+                latest_updated,
+            })
+            .collect();
+        groups.sort_by(|a, b| b.latest_updated.cmp(&a.latest_updated));
+        self.dirs = groups;
+        if self.dirs.is_empty() {
+            self.dir_state.select(None);
+        } else if self.dir_state.selected().is_none() {
+            self.dir_state.select(Some(0));
+        }
+    }
+
+    pub fn apply_filters(&mut self) {
+        let needle = self.filter_text.trim().to_lowercase();
+        let agent_filter = AGENT_CYCLE[self.agent_filter_idx];
+        let mut indices = Vec::new();
+        for (idx, s) in self.all_sessions.iter().enumerate() {
+            match self.scope_filter {
+                ScopeFilter::All => {}
+                ScopeFilter::Shared if !s.shared => continue,
+                ScopeFilter::Local if s.is_remote => continue,
+                ScopeFilter::Remote if !s.is_remote => continue,
+                _ => {}
+            }
+            if agent_filter != "all" && s.agent != agent_filter {
+                continue;
+            }
+            if let Some(ref cf) = self.cwd_filter {
+                let sc = s.cwd.replace('\\', "/").to_lowercase();
+                let cc = cf.replace('\\', "/").to_lowercase();
+                if !sc.starts_with(&cc) && sc != cc {
+                    continue;
+                }
+            }
+            if !needle.is_empty() {
+                let hay = format!(
+                    "{} {} {} {} {} {} {}",
+                    s.id,
+                    s.agent,
+                    s.host,
+                    s.raw_title,
+                    s.summary,
+                    s.cwd,
+                    s.tags.join(" ")
+                )
+                .to_lowercase();
+                if !needle.split_whitespace().all(|tok| hay.contains(tok)) {
+                    continue;
+                }
+            }
+            indices.push(idx);
+        }
+        self.filtered_indices = indices;
+        if self.filtered_indices.is_empty() {
+            self.table_state.select(None);
+        } else {
+            let cur = self.table_state.selected().unwrap_or(0);
+            self.table_state
+                .select(Some(cur.min(self.filtered_indices.len() - 1)));
+        }
+    }
+
+    fn refresh_preview_cache(&mut self) {
+        if let Some(s) = self.selected_session().cloned() {
+            let cache_key = format!("{}:{}:{}", s.host, s.agent, s.id);
+            if self.preview_sid != cache_key {
+                self.preview_sid = cache_key;
+                self.preview_msgs = parse_messages_for_session(&s);
+            }
+        } else {
+            self.preview_sid.clear();
+            self.preview_msgs.clear();
+        }
+    }
+
+    fn open_handoff_view(&mut self) {
+        let Some(s) = self.selected_session().cloned() else {
+            return;
+        };
+        self.handoff_target_idx = TARGET_AGENTS
+            .iter()
+            .position(|(id, _)| *id == s.agent)
+            .unwrap_or(0);
+        let fallback_cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.handoff_target_cwd = auto_match_local_cwd(&s, &fallback_cwd);
+        self.recompute_handoff_diff(&s);
+        self.view = ViewMode::Handoff;
+        self.set_status("Handoff Pre-flight: Tab to switch target agent, Enter to launch", false);
+    }
+
+    fn recompute_handoff_diff(&mut self, session: &Session) {
+        let target_agent = TARGET_AGENTS[self.handoff_target_idx].0;
+        let src_fp = session
+            .env_fingerprint
+            .clone()
+            .unwrap_or_else(|| EnvFingerprint {
+                host: session.host.clone(),
+                agent: session.agent.clone(),
+                cwd_display: shorten_path(&session.cwd),
+                ..Default::default()
+            });
+        let dst_fp = collect_env_fingerprint(&self.host_id, target_agent, &self.handoff_target_cwd);
+        self.handoff_diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
+    }
+
+    fn set_status(&mut self, msg: impl Into<String>, is_err: bool) {
+        self.status_msg = msg.into();
+        self.status_is_err = is_err;
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        if key.kind != KeyEventKind::Press {
+            return None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return Some(TuiAction::Quit);
+        }
+
+        // Help modal intercepts everything except ? / Esc / q
+        if self.show_help {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Enter => {
+                    self.show_help = false;
+                }
+                _ => {}
+            }
+            return None;
+        }
+
+        // Input modes (/, :, r)
+        match self.input_mode {
+            InputMode::Filter => return self.handle_filter_input(key),
+            InputMode::Command => return self.handle_command_input(key),
+            InputMode::Rename => return self.handle_rename_input(key),
+            InputMode::Normal => {}
+        }
+
+        // Global shortcuts in Normal mode
+        match self.view {
+            ViewMode::Sessions => self.handle_sessions_key(key),
+            ViewMode::Dirs => self.handle_dirs_key(key),
+            ViewMode::Describe => self.handle_describe_key(key),
+            ViewMode::Handoff => self.handle_handoff_key(key),
+        }
+    }
+
+    fn handle_filter_input(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Esc => {
+                self.filter_text.clear();
+                self.input_mode = InputMode::Normal;
+                self.apply_filters();
+                self.refresh_preview_cache();
+            }
+            KeyCode::Enter => {
+                self.input_mode = InputMode::Normal;
+            }
+            KeyCode::Backspace => {
+                self.filter_text.pop();
+                self.apply_filters();
+                self.refresh_preview_cache();
+            }
+            KeyCode::Char(c) => {
+                self.filter_text.push(c);
+                self.apply_filters();
+                self.refresh_preview_cache();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_command_input(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Esc => {
+                self.command_text.clear();
+                self.input_mode = InputMode::Normal;
+            }
+            KeyCode::Backspace => {
+                self.command_text.pop();
+            }
+            KeyCode::Char(c) => {
+                self.command_text.push(c);
+            }
+            KeyCode::Enter => {
+                let cmd = self.command_text.trim().to_string();
+                self.command_text.clear();
+                self.input_mode = InputMode::Normal;
+                return self.execute_command(&cmd);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn execute_command(&mut self, cmd: &str) -> Option<TuiAction> {
+        let parts: Vec<&str> = cmd.split_whitespace().collect();
+        let Some(&head) = parts.first() else {
+            return None;
+        };
+        match head.to_lowercase().as_str() {
+            "q" | "quit" | "exit" => return Some(TuiAction::Quit),
+            "all" => {
+                self.scope_filter = ScopeFilter::All;
+                self.cwd_filter = None;
+                self.agent_filter_idx = 0;
+                self.apply_filters();
+                self.set_status("Showing all sessions", false);
+            }
+            "shared" => {
+                self.scope_filter = ScopeFilter::Shared;
+                self.apply_filters();
+                self.set_status("Filtered: shared sessions", false);
+            }
+            "local" => {
+                self.scope_filter = ScopeFilter::Local;
+                self.apply_filters();
+                self.set_status("Filtered: local sessions", false);
+            }
+            "remote" => {
+                self.scope_filter = ScopeFilter::Remote;
+                self.apply_filters();
+                self.set_status("Filtered: remote sessions", false);
+            }
+            "dirs" | "projects" => {
+                self.view = ViewMode::Dirs;
+            }
+            "here" => {
+                if let Ok(cwd) = std::env::current_dir() {
+                    self.cwd_filter = Some(cwd.to_string_lossy().into_owned());
+                    self.view = ViewMode::Sessions;
+                    self.apply_filters();
+                    self.set_status("Filtered to current workspace", false);
+                }
+            }
+            "agent" => {
+                let target = parts.get(1).copied().unwrap_or("all").to_lowercase();
+                if let Some(pos) = AGENT_CYCLE.iter().position(|a| *a == target || a.starts_with(&target)) {
+                    self.agent_filter_idx = pos;
+                    self.apply_filters();
+                    self.set_status(format!("Agent filter: {}", AGENT_CYCLE[pos]), false);
+                } else {
+                    self.set_status(format!("Unknown agent: {target}"), true);
+                }
+            }
+            "handoff" => {
+                self.open_handoff_view();
+            }
+            "pull" => match sync_pull(&self.cfg) {
+                Ok(msg) => {
+                    self.reload_sessions();
+                    self.set_status(msg, false);
+                }
+                Err(e) => self.set_status(format!("Pull failed: {e}"), true),
+            },
+            "push" => match sync_push(&self.cfg, &self.all_sessions, false) {
+                Ok(rep) => {
+                    self.reload_sessions();
+                    self.set_status(rep.message, false);
+                }
+                Err(e) => self.set_status(format!("Push failed: {e}"), true),
+            },
+            _ => self.set_status(format!("Unknown command :{cmd} (try :pull :push :shared :dirs :agent :q)"), true),
+        }
+        None
+    }
+
+    fn handle_rename_input(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Esc => {
+                self.rename_text.clear();
+                self.input_mode = InputMode::Normal;
+            }
+            KeyCode::Backspace => {
+                self.rename_text.pop();
+            }
+            KeyCode::Char(c) => {
+                self.rename_text.push(c);
+            }
+            KeyCode::Enter => {
+                let raw = self.rename_text.trim().to_string();
+                self.rename_text.clear();
+                self.input_mode = InputMode::Normal;
+                if let Some(s) = self.selected_session().cloned() {
+                    let mut tags = Vec::new();
+                    let mut words = Vec::new();
+                    for tok in raw.split_whitespace() {
+                        if let Some(t) = tok.strip_prefix('#') {
+                            if !t.is_empty() {
+                                tags.push(t.to_string());
+                            }
+                        } else {
+                            words.push(tok);
+                        }
+                    }
+                    let summary = words.join(" ");
+                    let mut store = load_store();
+                    let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
+                    let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+                    if !summary.is_empty() {
+                        entry.summary = summary.clone();
+                        entry.source = "manual".into();
+                    }
+                    if !tags.is_empty() {
+                        entry.tags = tags.clone();
+                    }
+                    entry.cwd = s.cwd.clone();
+                    entry.mtime = s.mtime;
+                    entry.updated_at = Utc::now().to_rfc3339();
+                    match save_store(&store) {
+                        Ok(_) => {
+                            // Update in-memory immediately
+                            if let Some(row) = self.table_state.selected() {
+                                if let Some(&idx) = self.filtered_indices.get(row) {
+                                    if let Some(target) = self.all_sessions.get_mut(idx) {
+                                        if !summary.is_empty() {
+                                            target.summary = summary;
+                                        }
+                                        if !tags.is_empty() {
+                                            target.tags = tags;
+                                        }
+                                    }
+                                }
+                            }
+                            self.set_status("Updated summary & tags", false);
+                        }
+                        Err(e) => self.set_status(format!("Save failed: {e}"), true),
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_sessions_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Char('q') => return Some(TuiAction::Quit),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Char('/') => {
+                self.input_mode = InputMode::Filter;
+            }
+            KeyCode::Char(':') => {
+                self.command_text.clear();
+                self.input_mode = InputMode::Command;
+            }
+            KeyCode::Char('v') => {
+                self.show_preview = !self.show_preview;
+            }
+            KeyCode::Char('p') => {
+                self.view = ViewMode::Dirs;
+            }
+            KeyCode::Char('t') => {
+                self.agent_filter_idx = (self.agent_filter_idx + 1) % AGENT_CYCLE.len();
+                self.apply_filters();
+                self.refresh_preview_cache();
+                self.set_status(
+                    format!("Agent filter: {}", AGENT_CYCLE[self.agent_filter_idx]),
+                    false,
+                );
+            }
+            KeyCode::Esc => {
+                if self.cwd_filter.is_some()
+                    || !self.filter_text.is_empty()
+                    || self.scope_filter != ScopeFilter::All
+                    || self.agent_filter_idx != 0
+                {
+                    self.cwd_filter = None;
+                    self.filter_text.clear();
+                    self.scope_filter = ScopeFilter::All;
+                    self.agent_filter_idx = 0;
+                    self.apply_filters();
+                    self.refresh_preview_cache();
+                    self.set_status("Cleared all filters", false);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.move_session_selection(1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.move_session_selection(-1);
+            }
+            KeyCode::Char('g') => {
+                if !self.filtered_indices.is_empty() {
+                    self.table_state.select(Some(0));
+                    self.refresh_preview_cache();
+                }
+            }
+            KeyCode::Char('G') => {
+                if !self.filtered_indices.is_empty() {
+                    self.table_state.select(Some(self.filtered_indices.len() - 1));
+                    self.refresh_preview_cache();
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(s) = self.selected_session().cloned() {
+                    self.describe_msgs = parse_messages_for_session(&s);
+                    self.describe_scroll = 0;
+                    self.view = ViewMode::Describe;
+                }
+            }
+            KeyCode::Char('H') => {
+                self.open_handoff_view();
+            }
+            KeyCode::Enter => {
+                if let Some(s) = self.selected_session().cloned() {
+                    if s.is_remote {
+                        self.open_handoff_view();
+                    } else {
+                        return Some(TuiAction::ResumeLocal(s));
+                    }
+                }
+            }
+            KeyCode::Char('r') => {
+                if let Some(s) = self.selected_session() {
+                    let cur = if !s.summary.is_empty() {
+                        s.summary.clone()
+                    } else {
+                        s.raw_title.clone()
+                    };
+                    let tags = s
+                        .tags
+                        .iter()
+                        .map(|t| format!("#{t}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.rename_text = if tags.is_empty() {
+                        cur
+                    } else {
+                        format!("{cur} {tags}")
+                    };
+                    self.input_mode = InputMode::Rename;
+                }
+            }
+            KeyCode::Char('f') => {
+                if let Some(s) = self.selected_session().cloned() {
+                    let next_fav = !s.favorite;
+                    let mut store = load_store();
+                    let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
+                    let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
+                    entry.favorite = next_fav;
+                    entry.cwd = s.cwd.clone();
+                    entry.mtime = s.mtime;
+                    entry.updated_at = Utc::now().to_rfc3339();
+                    if save_store(&store).is_ok() {
+                        if let Some(row) = self.table_state.selected() {
+                            if let Some(&idx) = self.filtered_indices.get(row) {
+                                if let Some(target) = self.all_sessions.get_mut(idx) {
+                                    target.favorite = next_fav;
+                                }
+                            }
+                        }
+                        self.set_status(
+                            if next_fav { "Pinned to favorites ★" } else { "Unpinned favorite" },
+                            false,
+                        );
+                    }
+                }
+            }
+            KeyCode::Char('S') => {
+                if let Some(s) = self.selected_session().cloned() {
+                    if s.is_remote {
+                        self.set_status("Remote sessions are already shared by source host", false);
+                    } else {
+                        let next_shared = !s.shared;
+                        match mark_session_shared(&s, next_shared, &self.host_id) {
+                            Ok(_) => {
+                                if let Some(row) = self.table_state.selected() {
+                                    if let Some(&idx) = self.filtered_indices.get(row) {
+                                        if let Some(target) = self.all_sessions.get_mut(idx) {
+                                            target.shared = next_shared;
+                                            target.sync_state = if next_shared {
+                                                SyncState::Dirty
+                                            } else {
+                                                SyncState::Local
+                                            };
+                                        }
+                                    }
+                                }
+                                self.rebuild_dirs();
+                                self.set_status(
+                                    if next_shared {
+                                        "Marked SHARED (run :push to sync to GitHub)"
+                                    } else {
+                                        "Unmarked share (run :push to remove from sync-repo)"
+                                    },
+                                    false,
+                                );
+                            }
+                            Err(e) => self.set_status(format!("Share toggle failed: {e}"), true),
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('c') => {
+                if let Some(s) = self.selected_session() {
+                    if let Some(adapter) = find_adapter(&s.agent) {
+                        let cmd = adapter.resume_command(&s.id, &s.cwd).join(" ");
+                        let full = if s.cwd.is_empty() {
+                            cmd.clone()
+                        } else {
+                            format!("cd {:?} && {cmd}", s.cwd)
+                        };
+                        match copy_to_clipboard(&full) {
+                            Ok(how) => self.set_status(format!("{how}: {cmd}"), false),
+                            Err(e) => self.set_status(format!("Copy failed: {e}"), true),
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('R') => {
+                self.reload_sessions();
+                self.set_status("Reloaded local & remote sessions", false);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_dirs_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Char('q') => return Some(TuiAction::Quit),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Esc | KeyCode::Char('p') => self.view = ViewMode::Sessions,
+            KeyCode::Down | KeyCode::Char('j') => {
+                if !self.dirs.is_empty() {
+                    let next = (self.dir_state.selected().unwrap_or(0) + 1).min(self.dirs.len() - 1);
+                    self.dir_state.select(Some(next));
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if !self.dirs.is_empty() {
+                    let prev = self.dir_state.selected().unwrap_or(0).saturating_sub(1);
+                    self.dir_state.select(Some(prev));
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(idx) = self.dir_state.selected() {
+                    if let Some(g_cwd) = self.dirs.get(idx).map(|g| g.cwd.clone()) {
+                        self.cwd_filter = if g_cwd == "(no cwd)" {
+                            None
+                        } else {
+                            Some(g_cwd.clone())
+                        };
+                        self.view = ViewMode::Sessions;
+                        self.apply_filters();
+                        self.refresh_preview_cache();
+                        self.set_status(format!("Workspace: {}", shorten_path(&g_cwd)), false);
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_describe_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Char('q') => return Some(TuiAction::Quit),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Esc | KeyCode::Char('d') => self.view = ViewMode::Sessions,
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.describe_scroll = self.describe_scroll.saturating_add(2);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.describe_scroll = self.describe_scroll.saturating_sub(2);
+            }
+            KeyCode::PageDown => {
+                self.describe_scroll = self.describe_scroll.saturating_add(12);
+            }
+            KeyCode::PageUp => {
+                self.describe_scroll = self.describe_scroll.saturating_sub(12);
+            }
+            KeyCode::Char('H') => {
+                self.open_handoff_view();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_handoff_key(&mut self, key: KeyEvent) -> Option<TuiAction> {
+        match key.code {
+            KeyCode::Char('q') => return Some(TuiAction::Quit),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Esc => {
+                self.view = ViewMode::Sessions;
+            }
+            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+                self.handoff_target_idx = (self.handoff_target_idx + 1) % TARGET_AGENTS.len();
+                if let Some(s) = self.selected_session().cloned() {
+                    self.recompute_handoff_diff(&s);
+                }
+            }
+            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
+                self.handoff_target_idx =
+                    (self.handoff_target_idx + TARGET_AGENTS.len() - 1) % TARGET_AGENTS.len();
+                if let Some(s) = self.selected_session().cloned() {
+                    self.recompute_handoff_diff(&s);
+                }
+            }
+            KeyCode::Char('c') => {
+                if let Some(s) = self.selected_session().cloned() {
+                    let target_agent = TARGET_AGENTS[self.handoff_target_idx].0;
+                    match generate_handoff_pack(&s, &self.host_id, target_agent, &self.handoff_target_cwd) {
+                        Ok(pack) => {
+                            let how = copy_to_clipboard(&pack.pointer_prompt).unwrap_or_default();
+                            self.set_status(
+                                format!("Exported {} ({how})", pack.handoff_md_path.display()),
+                                false,
+                            );
+                        }
+                        Err(e) => self.set_status(format!("Handoff failed: {e}"), true),
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(s) = self.selected_session().cloned() {
+                    let target_agent = TARGET_AGENTS[self.handoff_target_idx].0.to_string();
+                    return Some(TuiAction::LaunchHandoff {
+                        session: s,
+                        target_agent,
+                        target_cwd: self.handoff_target_cwd.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn move_session_selection(&mut self, delta: isize) {
+        if self.filtered_indices.is_empty() {
+            return;
+        }
+        let cur = self.table_state.selected().unwrap_or(0) as isize;
+        let max = (self.filtered_indices.len() - 1) as isize;
+        let next = (cur + delta).clamp(0, max) as usize;
+        self.table_state.select(Some(next));
+        self.refresh_preview_cache();
+    }
+
+    // ── Rendering ────────────────────────────────────────────────────────────
+    pub fn draw(&mut self, f: &mut Frame) {
+        let area = f.area();
+        let has_input = self.input_mode != InputMode::Normal || !self.filter_text.is_empty();
+        let constraints = if has_input {
+            vec![
+                Constraint::Length(3),
+                Constraint::Length(1),
+                Constraint::Min(8),
+                Constraint::Length(1),
+            ]
+        } else {
+            vec![
+                Constraint::Length(3),
+                Constraint::Min(8),
+                Constraint::Length(1),
+            ]
+        };
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
+            .split(area);
+
+        self.render_header(f, chunks[0]);
+        let (main_area, footer_area) = if has_input {
+            self.render_input_bar(f, chunks[1]);
+            (chunks[2], chunks[3])
+        } else {
+            (chunks[1], chunks[2])
+        };
+
+        match self.view {
+            ViewMode::Sessions => self.render_sessions_view(f, main_area),
+            ViewMode::Dirs => self.render_dirs_view(f, main_area),
+            ViewMode::Describe => self.render_describe_view(f, main_area),
+            ViewMode::Handoff => self.render_handoff_view(f, main_area),
+        }
+
+        self.render_footer(f, footer_area);
+
+        if self.show_help {
+            self.render_help_modal(f, area);
+        }
+    }
+
+    fn render_header(&self, f: &mut Frame, area: Rect) {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+            .split(area);
+
+        let sync_badge = if self.cfg.repo.trim().is_empty() {
+            Span::styled(" sync:off ", Style::default().fg(C_DIM))
+        } else if self.cfg.auto_sync {
+            Span::styled(" sync:auto ", Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD))
+        } else {
+            Span::styled(" sync:ready ", Style::default().fg(C_CYAN))
+        };
+
+        let mut left_lines = vec![
+            Line::from(vec![
+                Span::styled(
+                    " agx ",
+                    Style::default()
+                        .fg(C_BADGE_FG)
+                        .bg(C_CYAN)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" Agent Session eXchange  ", Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("host:{}", self.host_id), Style::default().fg(C_MUTED)),
+                sync_badge,
+            ]),
+            Line::from(vec![
+                Span::styled("Scope: ", Style::default().fg(C_DIM)),
+                Span::styled(self.scope_filter.label(), Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled("  Agent: ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    AGENT_CYCLE[self.agent_filter_idx],
+                    Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    self.cwd_filter
+                        .as_deref()
+                        .map(|c| format!("  Dir: {}", shorten_path(c)))
+                        .unwrap_or_default(),
+                    Style::default().fg(C_AMBER),
+                ),
+            ]),
+        ];
+        if area.height >= 3 {
+            left_lines.push(Line::from(vec![
+                Span::styled("●", Style::default().fg(C_EMERALD)),
+                Span::styled(" shared  ", Style::default().fg(C_DIM)),
+                Span::styled("↑", Style::default().fg(C_AMBER)),
+                Span::styled(" dirty  ", Style::default().fg(C_DIM)),
+                Span::styled("↓", Style::default().fg(C_VIOLET)),
+                Span::styled(" remote  ", Style::default().fg(C_DIM)),
+                Span::styled("★", Style::default().fg(C_AMBER)),
+                Span::styled(" pinned", Style::default().fg(C_DIM)),
+            ]));
+        }
+
+        let right_lines = vec![
+            Line::from(vec![
+                keycap("<enter>"),
+                Span::styled(" Open  ", Style::default().fg(C_MUTED)),
+                keycap("<H>"),
+                Span::styled(" Handoff  ", Style::default().fg(C_MUTED)),
+                keycap("<d>"),
+                Span::styled(" Describe  ", Style::default().fg(C_MUTED)),
+                keycap("<v>"),
+                Span::styled(" Preview", Style::default().fg(C_MUTED)),
+            ]),
+            Line::from(vec![
+                keycap("</>"),
+                Span::styled(" Filter ", Style::default().fg(C_MUTED)),
+                keycap("<:>"),
+                Span::styled(" Cmd      ", Style::default().fg(C_MUTED)),
+                keycap("<S>"),
+                Span::styled(" Share     ", Style::default().fg(C_MUTED)),
+                keycap("<p>"),
+                Span::styled(" Dirs", Style::default().fg(C_MUTED)),
+            ]),
+            Line::from(vec![
+                keycap("<t>"),
+                Span::styled(" Agent  ", Style::default().fg(C_MUTED)),
+                keycap("<r>"),
+                Span::styled(" Rename   ", Style::default().fg(C_MUTED)),
+                keycap("<f>"),
+                Span::styled(" Pin       ", Style::default().fg(C_MUTED)),
+                keycap("<?>"),
+                Span::styled(" Help", Style::default().fg(C_MUTED)),
+            ]),
+        ];
+
+        f.render_widget(Paragraph::new(left_lines), cols[0]);
+        f.render_widget(Paragraph::new(right_lines), cols[1]);
+    }
+
+    fn render_input_bar(&self, f: &mut Frame, area: Rect) {
+        let (prefix, text, color) = match self.input_mode {
+            InputMode::Filter => (" / ", self.filter_text.as_str(), C_CYAN),
+            InputMode::Command => (" : ", self.command_text.as_str(), C_AMBER),
+            InputMode::Rename => (" rename (#tag) > ", self.rename_text.as_str(), C_EMERALD),
+            InputMode::Normal => (" filter: ", self.filter_text.as_str(), C_MUTED),
+        };
+        let cursor = if self.input_mode != InputMode::Normal {
+            "█"
+        } else {
+            ""
+        };
+        let line = Line::from(vec![
+            Span::styled(
+                prefix,
+                Style::default()
+                    .fg(C_BADGE_FG)
+                    .bg(color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" {text}{cursor}"), Style::default().fg(C_TEXT).bg(C_BAR_BG)),
+        ]);
+        f.render_widget(Paragraph::new(line).style(Style::default().bg(C_BAR_BG)), area);
+    }
+
+    fn render_sessions_view(&mut self, f: &mut Frame, area: Rect) {
+        let split_preview = self.show_preview && area.height >= 16;
+        let (table_area, preview_area) = if split_preview {
+            let parts = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
+                .split(area);
+            (parts[0], Some(parts[1]))
+        } else {
+            (area, None)
+        };
+
+        let header = Row::new(vec![
+            Cell::from("SH"),
+            Cell::from("★"),
+            Cell::from("AGENT"),
+            Cell::from("SUMMARY / TITLE"),
+            Cell::from("WORKSPACE"),
+            Cell::from("HOST"),
+            Cell::from("UPDATED"),
+        ])
+        .style(Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD));
+
+        let rows: Vec<Row> = self
+            .filtered_indices
+            .iter()
+            .filter_map(|&idx| self.all_sessions.get(idx))
+            .map(|s| {
+                let (sh_glyph, sh_color) = match s.sync_state {
+                    SyncState::Shared => ("●", C_EMERALD),
+                    SyncState::Dirty => ("↑", C_AMBER),
+                    SyncState::Remote => ("↓", C_VIOLET),
+                    SyncState::Local => (" ", C_DIM),
+                };
+                let fav_cell = if s.favorite {
+                    Cell::from("★").style(Style::default().fg(C_AMBER))
+                } else {
+                    Cell::from(" ")
+                };
+                let agent_cell = Cell::from(agent_badge_label(&s.agent)).style(
+                    Style::default()
+                        .fg(agent_color(&s.agent))
+                        .add_modifier(Modifier::BOLD),
+                );
+                let title_base = if !s.summary.is_empty() {
+                    s.summary.as_str()
+                } else {
+                    s.raw_title.as_str()
+                };
+                let title_full = if s.tags.is_empty() {
+                    title_base.to_string()
+                } else {
+                    let t = s
+                        .tags
+                        .iter()
+                        .map(|x| format!("#{x}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    format!("{title_base}  {t}")
+                };
+                let ws = shorten_path(&s.cwd);
+                let upd = compact_time(&s.updated_at);
+                Row::new(vec![
+                    Cell::from(sh_glyph).style(Style::default().fg(sh_color)),
+                    fav_cell,
+                    agent_cell,
+                    Cell::from(title_full).style(Style::default().fg(C_TEXT)),
+                    Cell::from(ws).style(Style::default().fg(C_MUTED)),
+                    Cell::from(s.host.clone()).style(Style::default().fg(if s.is_remote { C_VIOLET } else { C_DIM })),
+                    Cell::from(upd).style(Style::default().fg(C_DIM)),
+                ])
+            })
+            .collect();
+
+        let title = format!(
+            " Sessions ({}/{}) ",
+            self.filtered_indices.len(),
+            self.all_sessions.len()
+        );
+        let widths = [
+            Constraint::Length(2),
+            Constraint::Length(2),
+            Constraint::Length(8),
+            Constraint::Min(24),
+            Constraint::Percentage(24),
+            Constraint::Length(12),
+            Constraint::Length(11),
+        ];
+
+        let table = Table::new(rows, widths)
+            .header(header)
+            .block(
+                Block::default()
+                    .title(Span::styled(title, Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)))
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(C_BORDER)),
+            )
+            .row_highlight_style(
+                Style::default()
+                    .bg(C_SEL_BG)
+                    .fg(C_TEXT)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("▸ ");
+
+        f.render_stateful_widget(table, table_area, &mut self.table_state);
+
+        // Vertical scrollbar
+        let total = self.filtered_indices.len();
+        if total > 0 {
+            let mut sb_state = ScrollbarState::new(total)
+                .position(self.table_state.selected().unwrap_or(0));
+            f.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .thumb_style(Style::default().fg(C_CYAN))
+                    .track_style(Style::default().fg(C_BORDER)),
+                table_area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }),
+                &mut sb_state,
+            );
+        }
+
+        if let Some(p_area) = preview_area {
+            self.render_preview_drawer(f, p_area);
+        }
+    }
+
+    fn render_preview_drawer(&self, f: &mut Frame, area: Rect) {
+        let mut lines = Vec::new();
+        if let Some(s) = self.selected_session() {
+            lines.push(Line::from(vec![
+                Span::styled("ID: ", Style::default().fg(C_DIM)),
+                Span::styled(&s.id, Style::default().fg(C_CYAN)),
+                Span::styled("  Model: ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    if s.model.is_empty() { "—" } else { &s.model },
+                    Style::default().fg(C_TEXT),
+                ),
+                Span::styled("  CWD: ", Style::default().fg(C_DIM)),
+                Span::styled(shorten_path(&s.cwd), Style::default().fg(C_MUTED)),
+            ]));
+            if !s.used_tools.is_empty() || !s.touched_files.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("Tools: ", Style::default().fg(C_DIM)),
+                    Span::styled(
+                        if s.used_tools.is_empty() {
+                            "—".into()
+                        } else {
+                            s.used_tools.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+                        },
+                        Style::default().fg(C_EMERALD),
+                    ),
+                    Span::styled("   Files: ", Style::default().fg(C_DIM)),
+                    Span::styled(
+                        if s.touched_files.is_empty() {
+                            "—".into()
+                        } else {
+                            s.touched_files.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
+                        },
+                        Style::default().fg(C_AMBER),
+                    ),
+                ]));
+            }
+            lines.push(Line::from(Span::styled(
+                "─".repeat(area.width.saturating_sub(4) as usize),
+                Style::default().fg(C_BORDER),
+            )));
+            if self.preview_msgs.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "(No parsed messages available for preview)",
+                    Style::default().fg(C_DIM),
+                )));
+            } else {
+                let start = self.preview_msgs.len().saturating_sub(4);
+                for m in &self.preview_msgs[start..] {
+                    let (role_lbl, role_col) = if m.role == "user" {
+                        ("USER ", C_CYAN)
+                    } else {
+                        ("ASST ", C_EMERALD)
+                    };
+                    let snippet: String = m
+                        .text
+                        .trim()
+                        .replace('\n', " ")
+                        .chars()
+                        .take(120)
+                        .collect();
+                    lines.push(Line::from(vec![
+                        Span::styled(role_lbl, Style::default().fg(role_col).add_modifier(Modifier::BOLD)),
+                        Span::styled(snippet, Style::default().fg(C_TEXT)),
+                    ]));
+                }
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                "No session selected",
+                Style::default().fg(C_DIM),
+            )));
+        }
+
+        let block = Block::default()
+            .title(Span::styled(
+                " Preview (v to toggle, d for full Describe) ",
+                Style::default().fg(C_MUTED),
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(C_BORDER));
+
+        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+    }
+
+    fn render_dirs_view(&mut self, f: &mut Frame, area: Rect) {
+        let header = Row::new(vec![
+            Cell::from("WORKSPACE"),
+            Cell::from("SESSIONS"),
+            Cell::from("SHARED"),
+            Cell::from("AGENTS"),
+            Cell::from("LATEST"),
+        ])
+        .style(Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD));
+
+        let rows: Vec<Row> = self
+            .dirs
+            .iter()
+            .map(|g| {
+                Row::new(vec![
+                    Cell::from(shorten_path(&g.cwd)).style(Style::default().fg(C_TEXT)),
+                    Cell::from(g.count.to_string()).style(Style::default().fg(C_CYAN)),
+                    Cell::from(g.shared_count.to_string()).style(Style::default().fg(C_EMERALD)),
+                    Cell::from(g.agents.join(", ")).style(Style::default().fg(C_AMBER)),
+                    Cell::from(compact_time(&g.latest_updated)).style(Style::default().fg(C_DIM)),
+                ])
+            })
+            .collect();
+
+        let widths = [
+            Constraint::Min(28),
+            Constraint::Length(10),
+            Constraint::Length(8),
+            Constraint::Length(24),
+            Constraint::Length(12),
+        ];
+        let table = Table::new(rows, widths)
+            .header(header)
+            .block(
+                Block::default()
+                    .title(Span::styled(
+                        format!(" Workspaces ({}) — Enter to drill down ", self.dirs.len()),
+                        Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                    ))
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(C_BORDER)),
+            )
+            .row_highlight_style(Style::default().bg(C_SEL_BG).add_modifier(Modifier::BOLD))
+            .highlight_symbol("▸ ");
+
+        f.render_stateful_widget(table, area, &mut self.dir_state);
+    }
+
+    fn render_describe_view(&self, f: &mut Frame, area: Rect) {
+        let mut lines = Vec::new();
+        if let Some(s) = self.selected_session() {
+            lines.push(Line::from(vec![
+                Span::styled("Session: ", Style::default().fg(C_DIM)),
+                Span::styled(&s.id, Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled("   Agent: ", Style::default().fg(C_DIM)),
+                Span::styled(agent_badge_label(&s.agent), Style::default().fg(agent_color(&s.agent)).add_modifier(Modifier::BOLD)),
+                Span::styled("   Host: ", Style::default().fg(C_DIM)),
+                Span::styled(&s.host, Style::default().fg(C_TEXT)),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("CWD:     ", Style::default().fg(C_DIM)),
+                Span::styled(&s.cwd, Style::default().fg(C_TEXT)),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("Summary: ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    if !s.summary.is_empty() { &s.summary } else { &s.raw_title },
+                    Style::default().fg(C_AMBER),
+                ),
+            ]));
+            if let Some(fp) = &s.env_fingerprint {
+                lines.push(Line::from(vec![
+                    Span::styled("Env:     ", Style::default().fg(C_DIM)),
+                    Span::styled(
+                        format!(
+                            "{}/{} | git:{} ({} @ {}) | skills:{} rules:{} mcp:{}",
+                            fp.os,
+                            fp.shell,
+                            if fp.git.repo_anchor.is_empty() { "—" } else { &fp.git.repo_anchor },
+                            fp.git.branch,
+                            fp.git.commit,
+                            fp.skills.len(),
+                            fp.rules.len(),
+                            fp.mcp_servers.len()
+                        ),
+                        Style::default().fg(C_MUTED),
+                    ),
+                ]));
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!("── Transcript ({} messages) ─────────────────────────", self.describe_msgs.len()),
+                Style::default().fg(C_CYAN),
+            )));
+            for (idx, m) in self.describe_msgs.iter().enumerate() {
+                let col = if m.role == "user" { C_CYAN } else { C_EMERALD };
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("[Turn {} · {}]", idx + 1, m.role.to_uppercase()),
+                        Style::default().fg(col).add_modifier(Modifier::BOLD),
+                    ),
+                    if !m.tools.is_empty() {
+                        Span::styled(format!(" tools: {}", m.tools.join(", ")), Style::default().fg(C_AMBER))
+                    } else {
+                        Span::raw("")
+                    },
+                ]));
+                for l in m.text.lines() {
+                    lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(C_TEXT))));
+                }
+                lines.push(Line::from(""));
+            }
+        }
+        let block = Block::default()
+            .title(Span::styled(
+                " Describe (j/k scroll · H handoff · Esc back) ",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(C_CYAN));
+
+        f.render_widget(
+            Paragraph::new(lines)
+                .block(block)
+                .scroll((self.describe_scroll, 0))
+                .wrap(Wrap { trim: false }),
+            area,
+        );
+    }
+
+    fn render_handoff_view(&self, f: &mut Frame, area: Rect) {
+        let mut lines = Vec::new();
+        if let Some(s) = self.selected_session() {
+            lines.push(Line::from(vec![
+                Span::styled("Source:      ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    agent_badge_label(&s.agent),
+                    Style::default().fg(agent_color(&s.agent)).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("  on {}  ({})", s.host, s.id), Style::default().fg(C_TEXT)),
+            ]));
+
+            // Interactive Target Agent Switcher pills
+            let mut pills = vec![Span::styled("Target Agent: ", Style::default().fg(C_DIM))];
+            for (i, (id, label)) in TARGET_AGENTS.iter().enumerate() {
+                if i == self.handoff_target_idx {
+                    pills.push(Span::styled(
+                        format!(" {label} "),
+                        Style::default()
+                            .fg(C_BADGE_FG)
+                            .bg(agent_color(id))
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else {
+                    pills.push(Span::styled(format!(" {label} "), Style::default().fg(C_MUTED)));
+                }
+                pills.push(Span::raw(" "));
+            }
+            pills.push(Span::styled("(Tab / ← / →)", Style::default().fg(C_DIM)));
+            lines.push(Line::from(pills));
+
+            lines.push(Line::from(vec![
+                Span::styled("Target CWD:   ", Style::default().fg(C_DIM)),
+                Span::styled(shorten_path(&self.handoff_target_cwd), Style::default().fg(C_CYAN)),
+            ]));
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "── Environment Compatibility Diff ─────────────────────────────",
+                Style::default().fg(C_CYAN),
+            )));
+
+            if self.handoff_diff.critical.is_empty()
+                && self.handoff_diff.warn.is_empty()
+                && self.handoff_diff.info.is_empty()
+            {
+                lines.push(Line::from(Span::styled(
+                    "  ✓ Environments match cleanly — safe to hand off!",
+                    Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+                )));
+            } else {
+                for c in &self.handoff_diff.critical {
+                    lines.push(Line::from(vec![
+                        Span::styled("  [CRITICAL] ", Style::default().fg(C_CORAL).add_modifier(Modifier::BOLD)),
+                        Span::styled(c.as_str(), Style::default().fg(C_TEXT)),
+                    ]));
+                }
+                for w in &self.handoff_diff.warn {
+                    lines.push(Line::from(vec![
+                        Span::styled("  [WARN]     ", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD)),
+                        Span::styled(w.as_str(), Style::default().fg(C_TEXT)),
+                    ]));
+                }
+                for i in &self.handoff_diff.info {
+                    lines.push(Line::from(vec![
+                        Span::styled("  [INFO]     ", Style::default().fg(C_CYAN)),
+                        Span::styled(i.as_str(), Style::default().fg(C_MUTED)),
+                    ]));
+                }
+            }
+
+            lines.push(Line::from(""));
+            lines.push(Line::from(vec![
+                Span::styled(
+                    " [Enter] Generate Pack & Launch Interactively ",
+                    Style::default()
+                        .fg(C_BADGE_FG)
+                        .bg(C_EMERALD)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw("   "),
+                Span::styled(
+                    " [c] Export & Copy Pointer Prompt ",
+                    Style::default().fg(C_TEXT).bg(C_SEL_BG),
+                ),
+                Span::raw("   "),
+                Span::styled(" [Esc] Back ", Style::default().fg(C_MUTED)),
+            ]));
+        }
+
+        let block = Block::default()
+            .title(Span::styled(
+                " Handoff Pre-flight (Cross-Machine & Cross-Agent) ",
+                Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(C_EMERALD));
+
+        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+    }
+
+    fn render_footer(&self, f: &mut Frame, area: Rect) {
+        let crumb = match self.view {
+            ViewMode::Sessions => " <sessions> ",
+            ViewMode::Dirs => " <dirs> ",
+            ViewMode::Describe => " <describe> ",
+            ViewMode::Handoff => " <handoff> ",
+        };
+        let status_color = if self.status_is_err { C_CORAL } else { C_MUTED };
+        let line = Line::from(vec![
+            Span::styled(
+                crumb,
+                Style::default()
+                    .fg(C_BADGE_FG)
+                    .bg(C_CYAN)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("  {}", self.status_msg), Style::default().fg(status_color)),
+        ]);
+        f.render_widget(Paragraph::new(line).style(Style::default().bg(C_BAR_BG)), area);
+    }
+
+    fn render_help_modal(&self, f: &mut Frame, area: Rect) {
+        let popup = centered_rect(72, 74, area);
+        f.render_widget(Clear, popup);
+        let lines = vec![
+            Line::from(Span::styled("Navigation & Views", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))),
+            Line::from("  j/k or ↑/↓     Move selection         g / G      Top / Bottom"),
+            Line::from("  Enter          Open local / Handoff   H          Cross-Agent Handoff"),
+            Line::from("  d              Full Describe view     v          Toggle Preview drawer"),
+            Line::from("  p              Workspaces (Dirs)      Esc        Back / Clear filters"),
+            Line::from(""),
+            Line::from(Span::styled("Filtering & Metadata", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))),
+            Line::from("  /              Live fuzzy filter      t          Cycle Agent filter"),
+            Line::from("  r              Rename & #tags         f          Pin favorite ★"),
+            Line::from("  S              Toggle Shared (opt-in) c          Copy resume command"),
+            Line::from("  R              Reload sessions        q          Quit"),
+            Line::from(""),
+            Line::from(Span::styled("k9s Command Mode (:)", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD))),
+            Line::from("  :pull  :push  :shared  :local  :remote  :all  :dirs  :here  :agent <id>  :q"),
+            Line::from(""),
+            Line::from(Span::styled("Press Esc or ? to close", Style::default().fg(C_DIM))),
+        ];
+        let block = Block::default()
+            .title(Span::styled(" agx Keybindings ", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(C_CYAN))
+            .style(Style::default().bg(C_BAR_BG).fg(C_TEXT));
+        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
+    }
+}
+
+fn keycap(label: &str) -> Span<'static> {
+    Span::styled(label.to_string(), Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))
+}
+
+pub fn agent_badge_label(agent: &str) -> &'static str {
+    match agent {
+        "claude-code" => "Claude",
+        "codex" => "Codex",
+        "cline" => "Cline",
+        "kiro" => "Kiro",
+        "gemini" => "Gemini",
+        _ => "Agent",
+    }
+}
+
+fn agent_color(agent: &str) -> Color {
+    match agent {
+        "claude-code" => C_CLAUDE,
+        "codex" => C_EMERALD,
+        "cline" => C_CYAN,
+        "kiro" => C_VIOLET,
+        "gemini" => C_GEMINI,
+        _ => C_TEXT,
+    }
+}
+
+fn compact_time(rfc3339: &str) -> String {
+    if rfc3339.len() >= 16 {
+        format!("{} {}", &rfc3339[5..10], &rfc3339[11..16])
+    } else {
+        rfc3339.to_string()
+    }
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    let v = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(v[1])[1]
+}
+
+/// Run the interactive alternate-screen TUI loop, returning cleanly on Quit or handing off to a child CLI.
+pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()> {
+    let cfg = load_config();
+    let host_id = sanitize_host_id(&cfg.host_name);
+    let sessions = discover_all_sessions(&host_id, false, true);
+    let mut app = TuiApp::new(cfg, sessions, initial_filter, initial_cwd);
+
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut state = TableState::default();
-    if !sessions.is_empty() {
-        state.select(Some(0));
-    }
-    let mut chosen: Option<Session> = None;
-
-    loop {
-        terminal.draw(|f| {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(4),
-                    Constraint::Min(8),
-                    Constraint::Length(5),
-                    Constraint::Length(1),
-                ])
-                .split(f.area());
-
-            let header = Paragraph::new(vec![
-                Line::from(vec![
-                    Span::styled("Context:  ", Style::default().fg(Color::Yellow)),
-                    Span::styled(
-                        format!("agx ({host_name})"),
-                        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        "   <enter> Resume/Handoff  <S> Share  <H> Cross-Agent Handoff  <q> Quit",
-                        Style::default().fg(Color::Cyan),
-                    ),
-                ]),
-                Line::from(vec![
-                    Span::styled("Sessions: ", Style::default().fg(Color::Yellow)),
-                    Span::raw(format!("{} discovered across Claude / Codex / Cline / Kiro / Gemini", sessions.len())),
-                ]),
-            ]);
-            f.render_widget(header, chunks[0]);
-
-            let rows: Vec<Row> = sessions
-                .iter()
-                .map(|s| {
-                    let sh = match s.sync_state {
-                        SyncState::Shared => "●",
-                        SyncState::Dirty => "↑",
-                        SyncState::Remote => "↓",
-                        SyncState::Local => " ",
-                    };
-                    let title = if s.summary.is_empty() {
-                        s.raw_title.as_str()
-                    } else {
-                        s.summary.as_str()
-                    };
-                    Row::new(vec![
-                        Cell::from(sh),
-                        Cell::from(s.agent.as_str()),
-                        Cell::from(s.updated_at.chars().take(16).collect::<String>()),
-                        Cell::from(s.cwd.as_str()),
-                        Cell::from(title),
-                    ])
-                })
-                .collect();
-
-            let table = Table::new(
-                rows,
-                [
-                    Constraint::Length(2),
-                    Constraint::Length(12),
-                    Constraint::Length(17),
-                    Constraint::Percentage(28),
-                    Constraint::Percentage(45),
-                ],
-            )
-            .header(
-                Row::new(["SH", "AGENT", "UPDATED", "DIRECTORY (CWD)", "SUMMARY / TITLE"])
-                    .style(Style::default().fg(Color::Gray).add_modifier(Modifier::BOLD)),
-            )
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan))
-                    .title(format!(" Sessions[{}] ", sessions.len())),
-            )
-            .row_highlight_style(
-                Style::default()
-                    .bg(Color::Blue)
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            );
-
-            f.render_stateful_widget(table, chunks[1], &mut state);
-
-            let preview_text = state
-                .selected()
-                .and_then(|i| sessions.get(i))
-                .map(|s| format!("ID: {} | Agent: {} | CWD: {}\nSummary: {}", s.id, s.agent, s.cwd, if s.summary.is_empty() { &s.raw_title } else { &s.summary }))
-                .unwrap_or_else(|| "No sessions discovered yet.".into());
-
-            let preview = Paragraph::new(preview_text).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan))
-                    .title(" Preview "),
-            );
-            f.render_widget(preview, chunks[2]);
-
-            let footer = Paragraph::new(" [ sessions ]  agx k9s-style TUI · read-only protection ")
-                .style(Style::default().bg(Color::DarkGray).fg(Color::White));
-            f.render_widget(footer, chunks[3]);
-        })?;
-
+    let pending_action: Option<TuiAction> = loop {
+        terminal.draw(|f| app.draw(f))?;
         if event::poll(Duration::from_millis(120))? {
             if let Event::Key(key) = event::read()? {
-                match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => break,
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        if !sessions.is_empty() {
-                            let next = state.selected().map(|i| (i + 1).min(sessions.len() - 1)).unwrap_or(0);
-                            state.select(Some(next));
-                        }
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        if !sessions.is_empty() {
-                            let prev = state.selected().map(|i| i.saturating_sub(1)).unwrap_or(0);
-                            state.select(Some(prev));
-                        }
-                    }
-                    KeyCode::Enter => {
-                        if let Some(i) = state.selected() {
-                            chosen = sessions.get(i).cloned();
-                        }
-                        break;
-                    }
-                    _ => {}
+                if let Some(act) = app.handle_key(key) {
+                    break Some(act);
                 }
             }
         }
-    }
+    };
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
-    Ok(chosen)
+
+    if let Some(action) = pending_action {
+        match action {
+            TuiAction::Quit => {}
+            TuiAction::ResumeLocal(session) => {
+                resume_local_session(&session)?;
+            }
+            TuiAction::LaunchHandoff {
+                session,
+                target_agent,
+                target_cwd,
+            } => {
+                let pack = generate_handoff_pack(&session, &app.host_id, &target_agent, &target_cwd)?;
+                launch_handoff_interactive(&pack)?;
+            }
+        }
+    }
+    Ok(())
 }
