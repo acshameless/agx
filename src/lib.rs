@@ -4,6 +4,7 @@ pub mod env_diff;
 pub mod handoff;
 pub mod model;
 pub mod redact;
+pub mod s3;
 pub mod store;
 pub mod sync;
 pub mod tui;

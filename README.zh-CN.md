@@ -21,10 +21,11 @@
 
 - **多 Agent 统一纳管**：内置 **Claude Code**、**Codex CLI**、**Cline CLI**、**Kiro**、**Gemini CLI** 适配器，只需实现一个 `AgentAdapter` Trait 即可扩展新 Agent。
 - **k9s 风格 Ratatui 终端界面**：毫秒级启动、Vim 导航、`/` 实时过滤、`:` 命令栏、按目录钻取、实时预览抽屉与 `Handoff Pre-flight` 视图。
-- **可插拔显式共享同步（本地目录 + Git 云端，零冲突）**：
+- **可插拔显式共享同步（本地目录 + S3/R2 对象存储 + Git 云端，零冲突）**：
   - **本地/网盘挂载目录同步 (`--local-dir`)**：直接支持 iCloud Drive、Dropbox、OneDrive、Syncthing、NAS/SMB 或任意本地目录，按 `hosts/<host_id>/` 隔离并原子写入，天然无冲突；
+  - **S3 / Cloudflare R2 对象存储 (`--s3-bucket`)**：内置纯 Rust AWS SigV4 (`AWS4-HMAC-SHA256`) 客户端，零外部依赖，直接支持 **AWS S3、Cloudflare R2、MinIO、Backblaze B2、阿里云 OSS、腾讯云 COS** 等 S3 兼容存储，配合 `~/.agx/s3-cache` 本地缓存实现毫秒级离线浏览；
   - **Git 云端仓库同步 (`--repo`，GitHub/GitLab/Gitea)**：分层 `.gitignore` 白名单仅同步显式共享会话，绝不混入业务源码或私密会话；**每主机一个永久分支 (`host/<host_id>`)** 永不删除，推送时 `--no-ff` 无冲突合并入 `main`；
-  - **全后端 Pre-Push 密钥脱敏**：无论推送到本地共享目录还是 Git 仓库，都会先对副本自动脱敏 API Key / GitHub Token / PEM 私钥，绝不修改原件。
+  - **全后端 Pre-Push 密钥脱敏**：无论推送到本地目录、S3/R2 还是 Git 仓库，都会先对副本自动脱敏 API Key / GitHub Token / PEM 私钥，绝不修改原件。
 - **跨机器 & 跨 Agent Handoff**：
   - 自动生成四维隐私安全 **`EnvDiff`**（系统/Shell、Git 仓库/分支/脏文件、缺失且曾调用的 MCP、Skills/Rules/Workflows）；
   - 落盘结构化 `handoff.md` + 行号索引只读归档 `transcript.md`，支持自定义 **`PreHandoff` 兼容性预适配 Hook**，一键从任意源 Agent 交接给任意目标 Agent（如 `agx handoff <id> --to codex`）。
@@ -47,11 +48,17 @@ agx find --json
 # 方案 A：本地/网盘目录同步（iCloud / Dropbox / OneDrive / Syncthing / NAS）
 agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
 
-# 方案 B：Git 云端仓库同步（GitHub / GitLab / Gitea）
+# 方案 B：Cloudflare R2 / AWS S3 / MinIO 对象存储（密钥推荐通过 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY 传入）
+agx config --s3-bucket my-agx-sessions \
+  --s3-endpoint https://<account_id>.r2.cloudflarestorage.com \
+  --s3-region auto --s3-prefix agx --host-name mac-studio
+# （标准 AWS S3 可省略 --s3-endpoint，仅指定 --s3-region us-east-1 等区域）
+
+# 方案 C：Git 云端仓库同步（GitHub / GitLab / Gitea）
 agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
 
 # 随时在已配置的后端之间切换
-agx config --backend local   # 或 --backend git
+agx config --backend s3      # 或 --backend local | --backend git
 
 # 共享会话并拉取 / 推送
 agx share <session_id> --push

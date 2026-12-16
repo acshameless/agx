@@ -1,8 +1,9 @@
 use crate::adapters::heuristic_summary;
-use crate::config::{load_config, sanitize_host_id, sync_repo_dir, AgxConfig};
+use crate::config::{load_config, s3_cache_dir, sanitize_host_id, sync_repo_dir, AgxConfig};
 use crate::env_diff::collect_env_fingerprint;
 use crate::model::{EnvFingerprint, Lineage, Session, SyncState};
 use crate::redact::{sanitize_session_content, RedactionStats};
+use crate::s3::S3Client;
 use crate::store::{load_store, save_store, store_key, CachedSessionMeta, SummaryStore};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
@@ -416,10 +417,13 @@ pub fn mark_session_shared(session: &Session, shared: bool, host_id: &str) -> Re
     save_store(&store)
 }
 
-/// Pull latest shared sessions from the configured backend (`local` folder or `git` repo).
+/// Pull latest shared sessions from the configured backend (`local`, `s3`, or `git`).
 pub fn sync_pull(cfg: &AgxConfig) -> Result<String> {
     if cfg.is_local_backend() {
         return sync_pull_local(cfg);
+    }
+    if cfg.is_s3_backend() {
+        return sync_pull_s3(cfg);
     }
     let repo_dir = ensure_sync_repo(cfg)?;
     let default_branch = if cfg.default_branch.trim().is_empty() {
@@ -466,12 +470,171 @@ fn sync_pull_local(cfg: &AgxConfig) -> Result<String> {
     ))
 }
 
-/// Push opt-in shared sessions with Pre-Push secret redaction to the active backend (`local` or `git`).
+fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
+    let client = S3Client::from_config(cfg)?;
+    let cache_root = s3_cache_dir();
+    let hosts_root = cache_root.join("hosts");
+    fs::create_dir_all(&hosts_root)?;
+
+    let cur_host = sanitize_host_id(&cfg.host_name);
+    let keys = client.list_objects("hosts/")?;
+    let mut remote_keys_set: BTreeSet<String> = BTreeSet::new();
+
+    for full_key in &keys {
+        let Some(rel) = client.strip_prefix(full_key) else {
+            continue;
+        };
+        let Some(after_hosts) = rel.strip_prefix("hosts/") else {
+            continue;
+        };
+        let parts: Vec<&str> = after_hosts.split('/').collect();
+        if parts.is_empty() || parts[0].is_empty() {
+            continue;
+        }
+        if sanitize_host_id(parts[0]) == cur_host {
+            continue;
+        }
+        // Only sync expected files (`host.json`, `sessions/<slug>/meta.json`, `sessions/<slug>/messages.json(l)`)
+        if parts.iter().any(|p| *p == ".." || p.is_empty()) {
+            continue;
+        }
+        remote_keys_set.insert(rel.to_string());
+        let bytes = client.get_object(full_key)?;
+        let local_path = cache_root.join(rel);
+        if let Some(parent) = local_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = local_path.with_extension("s3tmp");
+        fs::write(&tmp, &bytes)?;
+        fs::rename(&tmp, &local_path)?;
+    }
+
+    // Prune stale cached remote session directories that no longer exist in S3
+    if let Ok(host_entries) = fs::read_dir(&hosts_root) {
+        for h_entry in host_entries.flatten() {
+            let h_name = h_entry.file_name().to_string_lossy().to_string();
+            if sanitize_host_id(&h_name) == cur_host {
+                continue;
+            }
+            let s_dir = h_entry.path().join("sessions");
+            if let Ok(s_entries) = fs::read_dir(&s_dir) {
+                for s_entry in s_entries.flatten() {
+                    let slug = s_entry.file_name().to_string_lossy().to_string();
+                    let meta_rel = format!("hosts/{h_name}/sessions/{slug}/meta.json");
+                    if !remote_keys_set.contains(&meta_rel) {
+                        let _ = fs::remove_dir_all(s_entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    let remote_count = load_remote_shared_sessions_from(&cache_root, &cur_host, &load_store()).len();
+    Ok(format!(
+        "[s3] Pulled s3://{}/{} ({remote_count} remote shared session(s) available)",
+        client.bucket, client.prefix
+    ))
+}
+
+/// Push opt-in shared sessions with Pre-Push secret redaction to the active backend (`local`, `s3`, or `git`).
 pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
     if cfg.is_local_backend() {
         return sync_push_local(cfg, sessions, dry_run);
     }
+    if cfg.is_s3_backend() {
+        return sync_push_s3(cfg, sessions, dry_run);
+    }
     sync_push_git(cfg, sessions, dry_run)
+}
+
+fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
+    let client = S3Client::from_config(cfg)?;
+    let host_id = sanitize_host_id(&cfg.host_name);
+    let cache_root = s3_cache_dir();
+    let host_dir = cache_root.join("hosts").join(&host_id);
+    let sessions_dir = host_dir.join("sessions");
+
+    let mut report = PushReport {
+        backend: "s3".into(),
+        branch: format!("s3://{}/{}hosts/{host_id}", client.bucket, client.prefix),
+        ..Default::default()
+    };
+
+    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
+
+    if dry_run {
+        report.message = format!(
+            "[s3 dry-run] Would upload {} shared session(s) to {} (redacted {} secret(s), omitted {} blob(s))",
+            report.pushed_count, report.branch, report.redacted_total, report.omitted_blobs
+        );
+        return Ok(report);
+    }
+
+    // Upload every staged shared session file (`meta.json`, `messages.json(l)`)
+    for slug in &staged.allowed_slugs {
+        let local_slug_dir = sessions_dir.join(slug);
+        if let Ok(entries) = fs::read_dir(&local_slug_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let rel_key = format!("hosts/{host_id}/sessions/{slug}/{fname}");
+                let full_key = client.full_key(&rel_key);
+                let ct = if fname.ends_with(".jsonl") {
+                    "application/x-ndjson"
+                } else {
+                    "application/json"
+                };
+                let data = fs::read(&p)?;
+                client.put_object(&full_key, &data, ct)?;
+            }
+        }
+    }
+
+    // Delete any previously uploaded S3 objects under hosts/<host_id>/sessions/ that were unshared
+    let existing_keys = client.list_objects(&format!("hosts/{host_id}/sessions/"))?;
+    let mut removed_slugs: BTreeSet<String> = BTreeSet::new();
+    let prefix_rel = format!("hosts/{host_id}/sessions/");
+    for full_key in existing_keys {
+        if let Some(rel) = client.strip_prefix(&full_key) {
+            if let Some(rest) = rel.strip_prefix(&prefix_rel) {
+                if let Some(slug) = rest.split('/').next() {
+                    if !slug.is_empty() && !staged.allowed_slugs.contains(slug) {
+                        client.delete_object(&full_key)?;
+                        removed_slugs.insert(slug.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for slug in &removed_slugs {
+        let _ = fs::remove_dir_all(sessions_dir.join(slug));
+    }
+    report.unshared_removed = removed_slugs.len();
+
+    // Upload host.json manifest
+    let host_meta = serde_json::json!({
+        "host_id": host_id,
+        "backend": "s3",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "shared_count": staged.allowed_slugs.len(),
+        "updated_at": Utc::now().to_rfc3339(),
+    });
+    let host_json_str = serde_json::to_string_pretty(&host_meta)? + "\n";
+    atomic_write(&host_dir.join("host.json"), &host_json_str)?;
+    let host_key = client.full_key(&format!("hosts/{host_id}/host.json"));
+    client.put_object(&host_key, host_json_str.as_bytes(), "application/json")?;
+
+    record_synced_mtimes(staged.pushed_keys);
+
+    report.message = format!(
+        "[s3] Uploaded {} session(s) to {} ({} removed, redacted {} secret(s), omitted {} blob(s))",
+        report.pushed_count, report.branch, report.unshared_removed, report.redacted_total, report.omitted_blobs
+    );
+    Ok(report)
 }
 
 fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
@@ -771,28 +934,42 @@ pub fn load_remote_shared_sessions_from(
 
 pub fn sync_status(cfg: &AgxConfig, sessions: &[Session]) -> SyncStatusInfo {
     let host_id = sanitize_host_id(&cfg.host_name);
-    let is_local = cfg.is_local_backend();
+    let backend = cfg.active_backend();
     let root = cfg.active_sync_root();
+    let (target, branch, ready_locally) = match backend {
+        "local" => (
+            cfg.local_sync_dir.clone(),
+            format!("hosts/{host_id}"),
+            root.is_dir(),
+        ),
+        "s3" => {
+            let ep = if cfg.s3_endpoint.trim().is_empty() {
+                format!("aws:{}", cfg.s3_region)
+            } else {
+                cfg.s3_endpoint.trim().to_string()
+            };
+            let pref = cfg.s3_prefix.trim().trim_matches('/');
+            let s3_uri = if pref.is_empty() {
+                format!("s3://{} ({ep})", cfg.s3_bucket)
+            } else {
+                format!("s3://{}/{pref} ({ep})", cfg.s3_bucket)
+            };
+            (s3_uri, format!("hosts/{host_id}"), root.is_dir())
+        }
+        _ => (
+            cfg.repo.clone(),
+            format!("host/{host_id}"),
+            root.join(".git").exists(),
+        ),
+    };
     SyncStatusInfo {
-        backend: if is_local { "local".into() } else { "git".into() },
+        backend: backend.to_string(),
         configured: cfg.is_sync_configured(),
-        target: if is_local {
-            cfg.local_sync_dir.clone()
-        } else {
-            cfg.repo.clone()
-        },
-        host_name: host_id.clone(),
-        branch: if is_local {
-            format!("hosts/{host_id}")
-        } else {
-            format!("host/{host_id}")
-        },
+        target,
+        host_name: host_id,
+        branch,
         auto_sync: cfg.auto_sync,
-        ready_locally: if is_local {
-            root.is_dir()
-        } else {
-            root.join(".git").exists()
-        },
+        ready_locally,
         shared_local: sessions.iter().filter(|s| !s.is_remote && s.shared).count(),
         remote_sessions: sessions.iter().filter(|s| s.is_remote).count(),
     }

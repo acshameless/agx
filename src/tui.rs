@@ -922,7 +922,7 @@ impl TuiApp {
         let sync_badge = if !self.cfg.is_sync_configured() {
             Span::styled(" sync:off ", Style::default().fg(C_DIM))
         } else {
-            let kind = if self.cfg.is_local_backend() { "local" } else { "git" };
+            let kind = self.cfg.active_backend();
             if self.cfg.auto_sync {
                 Span::styled(
                     format!(" sync:{kind}(auto) "),

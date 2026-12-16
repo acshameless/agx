@@ -24,10 +24,11 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 
 - **Unified Multi-Agent Discovery**: Built-in read-only adapters for **Claude Code**, **Codex CLI**, **Cline CLI**, **Kiro**, and **Gemini CLI** (extensible via one `AgentAdapter` Rust trait).
 - **k9s-Style Ratatui TUI**: Instant startup, Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar, directory drill-down, bottom preview drawer, and full-screen Describe view.
-- **Pluggable Opt-In Sync (`local` folder & `git` cloud, Zero Conflicts)**:
+- **Pluggable Opt-In Sync (`local` folder, `s3` / R2 object storage, & `git` cloud)**:
   - **Local / Cloud-Drive Folder (`--local-dir`)**: sync directly via iCloud Drive, Dropbox, OneDrive, Syncthing, NAS/SMB, or any local directory using atomic writes under `hosts/<host_id>/`.
+  - **Object Storage (`--s3-bucket`, AWS S3 / Cloudflare R2 / MinIO / B2 / OSS)**: lightweight built-in AWS Signature V4 (`AWS4-HMAC-SHA256`) client — zero `aws` CLI dependency, offline local cache (`~/.agx/s3-cache`), and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env-var support.
   - **Git Cloud Repo (`--repo`, GitHub/GitLab/Gitea)**: layered `.gitignore` tracks **only explicitly shared sessions** (never source code or private sessions), with **one permanent branch per host** (`host/<host_id>`, never deleted) merged `--no-ff` into `main`.
-  - **Pre-Push Secret Redaction**: runs on *every* sync backend (both `local` and `git`), stripping API keys, GitHub/AWS/GCP tokens, PEM keys, and giant tool blobs before writing—never touching original local files.
+  - **Pre-Push Secret Redaction**: runs on *every* sync backend (`local`, `s3`, and `git`), stripping API keys, GitHub/AWS/GCP tokens, PEM keys, and giant tool blobs before writing—never touching original local files.
 - **Cross-Machine & Cross-Agent Handoff**:
   - Computes a privacy-safe **4-dimension `EnvDiff`** (`OS/Shell`, `Git Repo/Branch/Dirty`, `MCP Servers`, `Skills/Rules/Workflows`).
   - Renders an indexed read-only `transcript.md` + concise `handoff.md` with grounding rules and optional **`PreHandoff` compatibility hooks**.
@@ -81,11 +82,17 @@ agx find --json
 # Option A: Sync via local / cloud-mounted folder (iCloud, Dropbox, OneDrive, Syncthing, NAS)
 agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
 
-# Option B: Sync via private Git repository (GitHub / GitLab / Gitea)
+# Option B: Sync via Cloudflare R2 / AWS S3 / MinIO (credentials via AWS_ACCESS_KEY_ID & AWS_SECRET_ACCESS_KEY)
+agx config --s3-bucket my-agx-sessions \
+  --s3-endpoint https://<account_id>.r2.cloudflarestorage.com \
+  --s3-region auto --s3-prefix agx --host-name mac-studio
+# (For standard AWS S3, omit --s3-endpoint and set e.g. --s3-region us-east-1)
+
+# Option C: Sync via private Git repository (GitHub / GitLab / Gitea)
 agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
 
 # Switch active backend anytime
-agx config --backend local   # or --backend git
+agx config --backend s3      # or --backend local | --backend git
 
 # Share a session & Pull / Push
 agx share <session_id> --push

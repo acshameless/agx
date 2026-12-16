@@ -62,9 +62,9 @@ enum Commands {
         #[arg(long, default_value_t = 12)]
         limit: usize,
     },
-    /// View or update ~/.agx/config.json (supports both Git cloud repos and local/mounted folders)
+    /// View or update ~/.agx/config.json (supports Git, local/mounted folders, and AWS S3 / Cloudflare R2)
     Config {
-        /// Sync backend: git | local
+        /// Sync backend: git | local | s3
         #[arg(long)]
         backend: Option<String>,
         /// Git remote URL (GitHub/GitLab/Gitea) — switches backend to `git`
@@ -73,6 +73,24 @@ enum Commands {
         /// Local or cloud-mounted sync directory (iCloud/Dropbox/OneDrive/Syncthing/NAS) — switches backend to `local`
         #[arg(long)]
         local_dir: Option<String>,
+        /// S3/R2 endpoint URL (e.g. https://<acct>.r2.cloudflarestorage.com; omit for standard AWS S3)
+        #[arg(long)]
+        s3_endpoint: Option<String>,
+        /// S3/R2 bucket name — switches backend to `s3`
+        #[arg(long)]
+        s3_bucket: Option<String>,
+        /// S3/R2 region (default: "auto" for R2, or e.g. "us-east-1" for AWS S3)
+        #[arg(long)]
+        s3_region: Option<String>,
+        /// Optional S3/R2 key prefix (e.g. "agx-sessions")
+        #[arg(long)]
+        s3_prefix: Option<String>,
+        /// S3/R2 access key ID (prefer AWS_ACCESS_KEY_ID / AGX_S3_ACCESS_KEY_ID env vars)
+        #[arg(long)]
+        s3_access_key: Option<String>,
+        /// S3/R2 secret access key (prefer AWS_SECRET_ACCESS_KEY / AGX_S3_SECRET_ACCESS_KEY env vars)
+        #[arg(long)]
+        s3_secret_key: Option<String>,
         #[arg(long)]
         host_name: Option<String>,
         #[arg(long)]
@@ -305,6 +323,12 @@ fn main() -> Result<()> {
             backend,
             repo,
             local_dir,
+            s3_endpoint,
+            s3_bucket,
+            s3_region,
+            s3_prefix,
+            s3_access_key,
+            s3_secret_key,
             host_name,
             branch,
             redact,
@@ -324,10 +348,40 @@ fn main() -> Result<()> {
                 }
                 changed = true;
             }
+            if let Some(ep) = s3_endpoint {
+                cfg.s3_endpoint = ep;
+                if backend.is_none() {
+                    cfg.sync_backend = "s3".into();
+                }
+                changed = true;
+            }
+            if let Some(bkt) = s3_bucket {
+                cfg.s3_bucket = bkt;
+                if backend.is_none() {
+                    cfg.sync_backend = "s3".into();
+                }
+                changed = true;
+            }
+            if let Some(reg) = s3_region {
+                cfg.s3_region = reg;
+                changed = true;
+            }
+            if let Some(pref) = s3_prefix {
+                cfg.s3_prefix = pref;
+                changed = true;
+            }
+            if let Some(ak) = s3_access_key {
+                cfg.s3_access_key_id = ak;
+                changed = true;
+            }
+            if let Some(sk) = s3_secret_key {
+                cfg.s3_secret_access_key = sk;
+                changed = true;
+            }
             if let Some(b) = backend {
                 let bl = b.to_lowercase();
-                if bl != "git" && bl != "local" {
-                    return Err(anyhow!("Invalid backend `{b}` (choose `git` or `local`)"));
+                if bl != "git" && bl != "local" && bl != "s3" {
+                    return Err(anyhow!("Invalid backend `{b}` (choose `git`, `local`, or `s3`)"));
                 }
                 cfg.sync_backend = bl;
                 changed = true;
@@ -347,7 +401,12 @@ fn main() -> Result<()> {
             if changed {
                 save_config(&cfg)?;
             }
-            println!("{}", serde_json::to_string_pretty(&cfg)?);
+            // Redact secret key when displaying config to stdout
+            let mut safe_view = cfg.clone();
+            if !safe_view.s3_secret_access_key.is_empty() {
+                safe_view.s3_secret_access_key = "[REDACTED]".into();
+            }
+            println!("{}", serde_json::to_string_pretty(&safe_view)?);
         }
         Commands::Share { session_id, push } => {
             let sessions = discover_all_sessions(&host_id, false, true);

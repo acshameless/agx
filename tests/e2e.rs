@@ -4,16 +4,24 @@ use agx::env_diff::compute_env_diff;
 use agx::handoff::{generate_handoff_pack, init_pre_handoff_hook};
 use agx::model::{EnvFingerprint, GitInfo, McpSafeInfo, NamedHash, Session, SyncState};
 use agx::redact::sanitize_session_content;
+use agx::s3::sign_v4_headers;
 use agx::sync::{mark_session_shared, sync_pull, sync_push};
 use agx::tui::{InputMode, TuiAction, TuiApp, ViewMode};
+use chrono::TimeZone;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::thread;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -276,11 +284,8 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     let cfg_a = AgxConfig {
         sync_backend: "git".into(),
         repo: bare_repo.to_string_lossy().into_owned(),
-        local_sync_dir: String::new(),
         host_name: "linux-a".into(),
-        auto_sync: false,
-        default_branch: "main".into(),
-        redact_secrets: true,
+        ..Default::default()
     };
     save_config(&cfg_a).unwrap();
 
@@ -339,11 +344,8 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     let cfg_b = AgxConfig {
         sync_backend: "git".into(),
         repo: bare_repo.to_string_lossy().into_owned(),
-        local_sync_dir: String::new(),
         host_name: "win-b".into(),
-        auto_sync: false,
-        default_branch: "main".into(),
-        redact_secrets: true,
+        ..Default::default()
     };
     save_config(&cfg_b).unwrap();
     let pull_msg = sync_pull(&cfg_b).unwrap();
@@ -429,12 +431,9 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
     std::env::set_var("HOME", &home_a);
     let cfg_a = AgxConfig {
         sync_backend: "local".into(),
-        repo: String::new(),
         local_sync_dir: shared_folder.to_string_lossy().into_owned(),
         host_name: "mac-a".into(),
-        auto_sync: false,
-        default_branch: "main".into(),
-        redact_secrets: true,
+        ..Default::default()
     };
     save_config(&cfg_a).unwrap();
 
@@ -472,12 +471,9 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
     std::env::set_var("HOME", &home_b);
     let cfg_b = AgxConfig {
         sync_backend: "local".into(),
-        repo: String::new(),
         local_sync_dir: shared_folder.to_string_lossy().into_owned(),
         host_name: "win-b".into(),
-        auto_sync: false,
-        default_branch: "main".into(),
-        redact_secrets: true,
+        ..Default::default()
     };
     save_config(&cfg_b).unwrap();
 
@@ -521,15 +517,274 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
 }
 
 #[test]
+fn test_s3_sigv4_signature_deterministic() {
+    let dt = chrono::Utc.with_ymd_and_hms(2026, 12, 16, 8, 0, 0).unwrap();
+    let signed = sign_v4_headers(
+        "GET",
+        "demo.r2.cloudflarestorage.com",
+        "/agx-bucket",
+        "list-type=2&prefix=hosts%2F",
+        b"",
+        "auto",
+        "AKIA_TEST_KEY",
+        "SUPER_SECRET_TEST_KEY",
+        None,
+        dt,
+    );
+    assert_eq!(signed.amz_date, "20261216T080000Z");
+    assert_eq!(
+        signed.payload_hash,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert!(signed
+        .authorization
+        .starts_with("AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY/20261216/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="));
+    let sig_hex = signed.authorization.split("Signature=").nth(1).unwrap();
+    assert_eq!(sig_hex.len(), 64);
+    assert!(sig_hex.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+/// Minimal in-process S3/R2-compatible HTTP mock server for testing real SigV4 requests.
+fn spawn_mock_s3_server() -> (String, Arc<Mutex<BTreeMap<String, Vec<u8>>>>, Arc<AtomicBool>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let store: Arc<Mutex<BTreeMap<String, Vec<u8>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let store_bg = Arc::clone(&store);
+    let stop_bg = Arc::clone(&stop);
+    thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    // Read HTTP headers
+                    let header_end = loop {
+                        let n = match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break None,
+                            Ok(n) => n,
+                        };
+                        raw.extend_from_slice(&buf[..n]);
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(pos + 4);
+                        }
+                    };
+                    let Some(h_end) = header_end else { continue };
+                    let header_str = String::from_utf8_lossy(&raw[..h_end]).to_string();
+                    let mut lines = header_str.lines();
+                    let req_line = lines.next().unwrap_or("");
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("GET");
+                    let target = parts.next().unwrap_or("/");
+
+                    let mut content_len = 0usize;
+                    let mut has_sigv4 = false;
+                    for line in lines {
+                        let low = line.to_lowercase();
+                        if let Some(v) = low.strip_prefix("content-length:") {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                        if low.starts_with("authorization:") && line.contains("AWS4-HMAC-SHA256") {
+                            has_sigv4 = true;
+                        }
+                    }
+
+                    let mut body = raw[h_end..].to_vec();
+                    while body.len() < content_len {
+                        match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => body.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    body.truncate(content_len);
+
+                    if !has_sigv4 {
+                        let resp = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 13\r\nConnection: close\r\n\r\nMissing SigV4";
+                        let _ = stream.write_all(resp);
+                        continue;
+                    }
+
+                    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+                    // Path format: /<bucket> or /<bucket>/<key>
+                    let trimmed = path.trim_start_matches('/');
+                    let key_opt = trimmed.split_once('/').map(|(_, k)| k.to_string());
+
+                    let (status_line, resp_body, ctype) = match (method, key_opt) {
+                        ("GET", None) => {
+                            // ListObjectsV2
+                            let prefix = query
+                                .split('&')
+                                .find_map(|kv| kv.strip_prefix("prefix="))
+                                .unwrap_or("")
+                                .replace("%2F", "/")
+                                .replace("%2f", "/");
+                            let guard = store_bg.lock().unwrap();
+                            let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><IsTruncated>false</IsTruncated>");
+                            for k in guard.keys() {
+                                if k.starts_with(&prefix) {
+                                    xml.push_str(&format!("<Contents><Key>{k}</Key></Contents>"));
+                                }
+                            }
+                            xml.push_str("</ListBucketResult>");
+                            ("HTTP/1.1 200 OK", xml.into_bytes(), "application/xml")
+                        }
+                        ("PUT", Some(key)) => {
+                            store_bg.lock().unwrap().insert(key, body);
+                            ("HTTP/1.1 200 OK", Vec::new(), "text/plain")
+                        }
+                        ("GET", Some(key)) => {
+                            if let Some(val) = store_bg.lock().unwrap().get(&key).cloned() {
+                                ("HTTP/1.1 200 OK", val, "application/octet-stream")
+                            } else {
+                                ("HTTP/1.1 404 Not Found", b"NoSuchKey".to_vec(), "text/plain")
+                            }
+                        }
+                        ("DELETE", Some(key)) => {
+                            store_bg.lock().unwrap().remove(&key);
+                            ("HTTP/1.1 204 No Content", Vec::new(), "text/plain")
+                        }
+                        _ => ("HTTP/1.1 400 Bad Request", Vec::new(), "text/plain"),
+                    };
+
+                    let resp_head = format!(
+                        "{status_line}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes());
+                    let _ = stream.write_all(&resp_body);
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    (format!("http://{addr}"), store, stop)
+}
+
+#[test]
+fn test_s3_r2_sync_two_hosts_and_unshare() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let old_home = std::env::var("HOME").ok();
+
+    let (endpoint, bucket_store, stop) = spawn_mock_s3_server();
+    let home_a = temp_dir("s3_home_a");
+    let home_b = temp_dir("s3_home_b");
+    let ws_b = temp_dir("s3_ws_b");
+    seed_five_agent_fixtures(&home_a, "/home/dev/acme-demo");
+
+    // Host A configures Cloudflare R2 / AWS S3 backend
+    std::env::set_var("HOME", &home_a);
+    let cfg_a = AgxConfig {
+        sync_backend: "s3".into(),
+        s3_endpoint: endpoint.clone(),
+        s3_bucket: "agx-bucket".into(),
+        s3_region: "auto".into(),
+        s3_prefix: "team".into(),
+        s3_access_key_id: "R2_TEST_AK".into(),
+        s3_secret_access_key: "R2_TEST_SK".into(),
+        host_name: "r2-mac".into(),
+        ..Default::default()
+    };
+    save_config(&cfg_a).unwrap();
+
+    let sessions_a = discover_all_sessions("r2-mac", false, false);
+    let cc_session = sessions_a.iter().find(|s| s.id == "cc-001").unwrap().clone();
+    mark_session_shared(&cc_session, true, "r2-mac").unwrap();
+
+    let rep_a = sync_push(&cfg_a, &discover_all_sessions("r2-mac", false, false), false).unwrap();
+    assert_eq!(rep_a.backend, "s3");
+    assert_eq!(rep_a.pushed_count, 1);
+    assert!(rep_a.redacted_total >= 1);
+
+    // Verify S3 bucket received redacted messages.jsonl + meta.json + host.json and NO private sessions
+    {
+        let guard = bucket_store.lock().unwrap();
+        let msg_bytes = guard
+            .get("team/hosts/r2-mac/sessions/claude-code__cc-001/messages.jsonl")
+            .expect("cc-001 messages.jsonl should exist in S3");
+        let msg_txt = String::from_utf8_lossy(msg_bytes);
+        assert!(!msg_txt.contains("ghp_1234567890"));
+        assert!(msg_txt.contains("[REDACTED:GITHUB_TOKEN:"));
+        assert!(guard.contains_key("team/hosts/r2-mac/host.json"));
+        assert!(!guard.keys().any(|k| k.contains("rollout-cx-001")));
+    }
+
+    // Host B pulls from S3/R2, sees r2-mac's session, runs Cross-Agent Handoff, and pushes its own session
+    fs::create_dir_all(home_b.join(".kiro/sessions")).unwrap();
+    fs::write(
+        home_b.join(".kiro/sessions/ki-s3.json"),
+        serde_json::json!({
+            "id": "ki-s3",
+            "cwd": "/home/dev/acme-demo",
+            "messages": [{"role": "user", "content": "S3 sync from r2-linux"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    std::env::set_var("HOME", &home_b);
+    let cfg_b = AgxConfig {
+        sync_backend: "s3".into(),
+        s3_endpoint: endpoint,
+        s3_bucket: "agx-bucket".into(),
+        s3_region: "auto".into(),
+        s3_prefix: "team".into(),
+        s3_access_key_id: "R2_TEST_AK".into(),
+        s3_secret_access_key: "R2_TEST_SK".into(),
+        host_name: "r2-linux".into(),
+        ..Default::default()
+    };
+    save_config(&cfg_b).unwrap();
+
+    let pull_msg = sync_pull(&cfg_b).unwrap();
+    assert!(pull_msg.contains("[s3]") && pull_msg.contains("1 remote shared session"), "{pull_msg}");
+
+    let sessions_b = discover_all_sessions("r2-linux", false, true);
+    let remote_cc = sessions_b
+        .iter()
+        .find(|s| s.is_remote && s.id == "cc-001")
+        .expect("r2-linux should see r2-mac session pulled from S3")
+        .clone();
+    let pack = generate_handoff_pack(&remote_cc, "r2-linux", "codex", &ws_b.to_string_lossy()).unwrap();
+    assert!(pack.handoff_md_path.is_file());
+
+    // Host A unshares cc-001 -> DELETEs objects from S3, then Host B pulls -> stale cache pruned!
+    std::env::set_var("HOME", &home_a);
+    mark_session_shared(&cc_session, false, "r2-mac").unwrap();
+    let rep_un = sync_push(&cfg_a, &discover_all_sessions("r2-mac", false, false), false).unwrap();
+    assert_eq!(rep_un.unshared_removed, 1);
+    assert!(!bucket_store
+        .lock()
+        .unwrap()
+        .contains_key("team/hosts/r2-mac/sessions/claude-code__cc-001/messages.jsonl"));
+
+    std::env::set_var("HOME", &home_b);
+    let pull_after_unshare = sync_pull(&cfg_b).unwrap();
+    assert!(pull_after_unshare.contains("0 remote shared session"), "{pull_after_unshare}");
+
+    stop.store(true, Ordering::Relaxed);
+    if let Some(h) = old_home {
+        std::env::set_var("HOME", h);
+    }
+    let _ = fs::remove_dir_all(&home_a);
+    let _ = fs::remove_dir_all(&home_b);
+    let _ = fs::remove_dir_all(&ws_b);
+}
+
+#[test]
 fn test_tui_testbackend_all_views_and_responsive_sizes() {
     let cfg = AgxConfig {
         sync_backend: "git".into(),
         repo: "https://github.com/acme/agx-sync.git".into(),
-        local_sync_dir: String::new(),
         host_name: "mac-studio".into(),
         auto_sync: true,
-        default_branch: "main".into(),
-        redact_secrets: true,
+        ..Default::default()
     };
     let sessions = vec![
         Session {
