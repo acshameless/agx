@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release version tag (e.g. v0.1.0)'
+        description: 'Release version tag (e.g. v0.0.1)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.0.1'
 
 permissions:
   contents: write
@@ -48,14 +48,18 @@ jobs:
       - name: Smoke Test Binary (Unix)
         if: runner.os != 'Windows'
         run: |
+          ./target/${{ matrix.target }}/release/${{ matrix.bin_name }} --version
           ./target/${{ matrix.target }}/release/${{ matrix.bin_name }} --help
-          ./target/${{ matrix.target }}/release/${{ matrix.bin_name }} find --list
+          ./target/${{ matrix.target }}/release/${{ matrix.bin_name }} find
+          ./target/${{ matrix.target }}/release/${{ matrix.bin_name }} sync status
 
       - name: Smoke Test Binary (Windows)
         if: runner.os == 'Windows'
         run: |
+          .\target\${{ matrix.target }}\release\${{ matrix.bin_name }} --version
           .\target\${{ matrix.target }}\release\${{ matrix.bin_name }} --help
-          .\target\${{ matrix.target }}\release\${{ matrix.bin_name }} find --list
+          .\target\${{ matrix.target }}\release\${{ matrix.bin_name }} find
+          .\target\${{ matrix.target }}\release\${{ matrix.bin_name }} sync status
 
       - name: Rename artifact
         shell: bash

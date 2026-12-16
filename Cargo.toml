@@ -1,6 +1,6 @@
 [package]
 name = "agx"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "Agent Session eXchange (agx) - k9s-style TUI for discovering, summarizing, sharing, and handing off AI coding agent sessions across machines and agents (Claude Code, Codex, Cline, Kiro, Gemini CLI)"
 license = "MIT"
