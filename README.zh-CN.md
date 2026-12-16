@@ -1,6 +1,6 @@
-# `agx` — Agent Session eXchange（跨 Agent / 跨机器会话交接台）
+# `agx`
 
-> **k9s 风格的 Rust 终端 UI**：统一发现、智能摘要、安全共享并无缝交接 **Claude Code / OpenAI Codex / Cline / Kiro / Gemini CLI** 等主流 Coding Agent 的历史会话。
+> **面向 AI 编程时代的本地优先 TUI、MCP 记忆引擎与跨 Agent 上下文总线**：统一检索、蒸馏、分叉、零知识加密同步并安全交接 **Claude Code / OpenAI Codex / Cline / Kiro / Gemini CLI** 等主流 Coding Agent 的工程上下文与推理资产。
 >
 > [English](README.md) | [简体中文](README.zh-CN.md) | [架构设计](docs/ARCHITECTURE.md) | [适配器开发指南](docs/ADAPTER_GUIDE.md)
 
@@ -20,7 +20,7 @@
 ## 核心特性
 
 - **多 Agent 统一纳管**：内置 **Claude Code**、**Codex CLI**、**Cline CLI**、**Kiro**、**Gemini CLI** 适配器，只需实现一个 `AgentAdapter` Trait 即可扩展新 Agent。
-- **k9s 风格 Ratatui 终端界面**：毫秒级启动、Vim 导航、`/` 实时过滤、`:` 命令栏、按目录钻取、实时预览抽屉与 `Handoff Pre-flight` 视图。
+- **高质感 Ratatui TUI**：毫秒级启动、Vim 导航、`/` 实时过滤、`:` 命令栏、按目录钻取、实时预览抽屉（含 Decisions / Lessons）与 `Handoff Pre-flight` 视图。
 - **可插拔显式共享同步（本地目录 + S3/R2 对象存储 + Git 云端，零冲突）**：
   - **本地/网盘挂载目录同步 (`--local-dir`)**：直接支持 iCloud Drive、Dropbox、OneDrive、Syncthing、NAS/SMB 或任意本地目录，按 `hosts/<host_id>/` 隔离并原子写入，天然无冲突；
   - **S3 / Cloudflare R2 对象存储 (`--s3-bucket`)**：内置纯 Rust AWS SigV4 (`AWS4-HMAC-SHA256`) 客户端，零外部依赖，直接支持 **AWS S3、Cloudflare R2、MinIO、Backblaze B2、阿里云 OSS、腾讯云 COS** 等 S3 兼容存储，配合 `~/.agx/s3-cache` 本地缓存实现毫秒级离线浏览；
@@ -38,7 +38,7 @@
 # 从源码编译（Rust 1.80+）
 cargo build --release
 
-# 启动 k9s 风格多 Agent TUI
+# 启动 agx 多 Agent TUI
 agx
 
 # 纯文本或 JSON 列出所有已发现会话

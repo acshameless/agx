@@ -1,6 +1,6 @@
-# `agx` — Agent Session eXchange
+# `agx`
 
-> **k9s-style terminal UI & session context platform** for discovering, searching, forking, distilling, encrypting, sharing, and handing off AI coding agent sessions **across machines and across agents**.
+> **Local-first TUI, MCP memory server, and cross-agent context engine** for AI coding agents — search, distill, fork, encrypt, sync, and hand off engineering context **across machines and across agents**.
 >
 > [English](README.md) | [简体中文](README.zh-CN.md) | [Architecture](docs/ARCHITECTURE.md) | [Add an Adapter](docs/ADAPTER_GUIDE.md) | [Session Schema v1](docs/schemas/agent-session.v1.schema.json)
 
@@ -41,7 +41,7 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
   - **Turn-Trimmed Sharing**: share only selected excerpts (`agx share <id> --turns 3..7`) via canonical messages.
   - **Pre-Push Secret Redaction**: strips API keys, GitHub/AWS/GCP tokens, PEM keys, and large base64 blobs on *every* sync backend (`local`, `s3`, `git`) before encryption or upload.
   - **Client-Side E2EE**: XChaCha20-Poly1305 AEAD + Argon2id KDF encrypts both transcripts (`messages.agxenc`) and metadata (`encrypted_meta` in `meta.json`), keeping zero plaintext at rest in remote/sync storage.
-- **k9s-Style Ratatui TUI**:
+- **Refined Ratatui TUI**:
   - Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar (`:search`, `:branches`, `:fork`, `:pull`, `:push`), directory drill-down (`p`), `[LOCKED]` indicator for ununlocked E2EE sessions, Describe view (`d`) with Decisions/Lessons, and Handoff Pre-flight (`H`).
 
 ---
@@ -52,7 +52,7 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 # Build from source (Rust 1.80+)
 cargo build --release
 
-# Launch k9s-style TUI across all local coding agents
+# Launch agx TUI across all local coding agents
 agx
 
 # Offline hybrid search & knowledge distillation

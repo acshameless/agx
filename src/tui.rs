@@ -31,21 +31,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::Duration;
 
-// ── Refined Palette (Deep Slate + Electric Cyan + Semantic Accents) ──────────
+// ── Refined Palette (Obsidian + Platinum + Ice-Cyan + Semantic Accents) ──────
 const C_CYAN: Color = Color::Rgb(56, 189, 248);
 const C_EMERALD: Color = Color::Rgb(52, 211, 153);
-const C_AMBER: Color = Color::Rgb(251, 191, 36);
+const C_AMBER: Color = Color::Rgb(245, 180, 56);
 const C_CORAL: Color = Color::Rgb(248, 113, 113);
 const C_VIOLET: Color = Color::Rgb(167, 139, 250);
 const C_CLAUDE: Color = Color::Rgb(234, 138, 102);
 const C_GEMINI: Color = Color::Rgb(96, 165, 250);
-const C_TEXT: Color = Color::Rgb(226, 232, 240);
-const C_MUTED: Color = Color::Rgb(148, 163, 184);
-const C_DIM: Color = Color::Rgb(100, 116, 139);
-const C_BORDER: Color = Color::Rgb(58, 72, 94);
-const C_SEL_BG: Color = Color::Rgb(28, 49, 72);
-const C_BAR_BG: Color = Color::Rgb(18, 24, 34);
-const C_BADGE_FG: Color = Color::Rgb(12, 17, 24);
+const C_TEXT: Color = Color::Rgb(236, 241, 248);
+const C_MUTED: Color = Color::Rgb(152, 166, 186);
+const C_DIM: Color = Color::Rgb(96, 110, 132);
+const C_BORDER: Color = Color::Rgb(46, 58, 76);
+const C_SEL_BG: Color = Color::Rgb(24, 38, 56);
+const C_BAR_BG: Color = Color::Rgb(15, 20, 29);
+const C_BADGE_FG: Color = Color::Rgb(10, 14, 21);
 
 const AGENT_CYCLE: &[&str] = &["all", "claude-code", "codex", "cline", "kiro", "gemini"];
 const TARGET_AGENTS: &[(&str, &str)] = &[
@@ -1104,8 +1104,8 @@ impl TuiApp {
                         .bg(C_CYAN)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(" Agent Session eXchange  ", Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("host:{}", self.host_id), Style::default().fg(C_MUTED)),
+                Span::styled("  context & memory  ", Style::default().fg(C_MUTED)),
+                Span::styled(format!("host:{}", self.host_id), Style::default().fg(C_TEXT)),
                 sync_badge,
             ]),
             Line::from(vec![
@@ -1140,33 +1140,33 @@ impl TuiApp {
 
         let right_lines = vec![
             Line::from(vec![
-                keycap("<enter>"),
-                Span::styled(" Open  ", Style::default().fg(C_MUTED)),
-                keycap("<H>"),
+                keycap("↵"),
+                Span::styled(" Open   ", Style::default().fg(C_MUTED)),
+                keycap("H"),
                 Span::styled(" Handoff  ", Style::default().fg(C_MUTED)),
-                keycap("<d>"),
-                Span::styled(" Describe  ", Style::default().fg(C_MUTED)),
-                keycap("<v>"),
+                keycap("d"),
+                Span::styled(" Describe ", Style::default().fg(C_MUTED)),
+                keycap("v"),
                 Span::styled(" Preview", Style::default().fg(C_MUTED)),
             ]),
             Line::from(vec![
-                keycap("</>"),
+                keycap("/"),
                 Span::styled(" Filter ", Style::default().fg(C_MUTED)),
-                keycap("<:>"),
-                Span::styled(" Cmd      ", Style::default().fg(C_MUTED)),
-                keycap("<S>"),
-                Span::styled(" Share     ", Style::default().fg(C_MUTED)),
-                keycap("<p>"),
+                keycap(":"),
+                Span::styled(" Command  ", Style::default().fg(C_MUTED)),
+                keycap("S"),
+                Span::styled(" Share    ", Style::default().fg(C_MUTED)),
+                keycap("p"),
                 Span::styled(" Dirs", Style::default().fg(C_MUTED)),
             ]),
             Line::from(vec![
-                keycap("<t>"),
+                keycap("t"),
                 Span::styled(" Agent  ", Style::default().fg(C_MUTED)),
-                keycap("<r>"),
+                keycap("r"),
                 Span::styled(" Rename   ", Style::default().fg(C_MUTED)),
-                keycap("<f>"),
-                Span::styled(" Pin       ", Style::default().fg(C_MUTED)),
-                keycap("<?>"),
+                keycap("f"),
+                Span::styled(" Pin      ", Style::default().fg(C_MUTED)),
+                keycap("?"),
                 Span::styled(" Help", Style::default().fg(C_MUTED)),
             ]),
         ];
@@ -1779,7 +1779,7 @@ impl TuiApp {
             Line::from("  S              Toggle Shared (opt-in) c          Copy resume command"),
             Line::from("  R              Reload sessions        q          Quit"),
             Line::from(""),
-            Line::from(Span::styled("k9s Command Mode (:)", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled("Command Mode (:)", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD))),
             Line::from("  :search <q>  :branches  :fork <turn> <name>  :pull  :push"),
             Line::from("  :shared  :local  :remote  :all  :dirs  :here  :agent <id>  :q"),
             Line::from(""),
@@ -1796,7 +1796,13 @@ impl TuiApp {
 }
 
 fn keycap(label: &str) -> Span<'static> {
-    Span::styled(label.to_string(), Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))
+    Span::styled(
+        format!(" {label} "),
+        Style::default()
+            .fg(C_CYAN)
+            .bg(C_BAR_BG)
+            .add_modifier(Modifier::BOLD),
+    )
 }
 
 pub fn agent_badge_label(agent: &str) -> &'static str {

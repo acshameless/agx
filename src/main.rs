@@ -34,7 +34,7 @@ use std::path::PathBuf;
 #[command(
     name = "agx",
     version,
-    about = "Agent Session eXchange (agx) — k9s-style TUI & CLI for discovering, searching, forking, distilling, encrypting, and handing off AI coding agent sessions"
+    about = "agx — local-first TUI, MCP memory server, and cross-agent context engine for AI coding agents"
 )]
 struct Cli {
     /// Optional shorthand: `.` for current workspace, or a keyword to open TUI pre-filtered

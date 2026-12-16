@@ -2,7 +2,7 @@
 name = "agx"
 version = "0.0.1"
 edition = "2021"
-description = "Agent Session eXchange (agx) - k9s-style TUI for discovering, summarizing, sharing, and handing off AI coding agent sessions across machines and agents (Claude Code, Codex, Cline, Kiro, Gemini CLI)"
+description = "agx - Local-first TUI, MCP memory server, and cross-agent context engine for AI coding agents (Claude Code, Codex, Cline, Kiro, Gemini CLI)"
 license = "MIT"
 repository = "https://github.com/acshameless/agx"
 keywords = ["ai", "agent", "tui", "ratatui", "cli"]

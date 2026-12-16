@@ -333,7 +333,7 @@ target/
 !*/sessions/**
 ";
     let readme = "# agx Session Sync Repository\n\n\
-Managed automatically by **agx (Agent Session eXchange)**.\n\n\
+Managed automatically by **agx**.\n\n\
 - Each host owns its permanent branch `host/<host_id>` and only writes inside `hosts/<host_id>/`.\n\
 - Only opt-in shared sessions are allowlisted in `hosts/<host_id>/.gitignore`.\n\
 - Every session transcript passes Pre-Push secret redaction before leaving the host.\n";
