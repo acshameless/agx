@@ -1,6 +1,6 @@
 [package]
 name = "agx"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 description = "agx - Local-first TUI, MCP memory server, and cross-agent context engine for AI coding agents (Claude Code, Codex, Cline, Kiro, Gemini CLI)"
 license = "MIT"
