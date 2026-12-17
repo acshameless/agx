@@ -4,7 +4,12 @@ use agx::adapters::{
 use agx::config::{handoffs_dir, load_config, sanitize_host_id, save_config};
 use agx::distill::{distill_multi_session, write_distilled_output};
 use agx::env_diff::{collect_env_fingerprint, compute_env_diff, shorten_path};
-use agx::fork::{checkout_branch, diff_refs, fork_session, list_branches, load_branch, ForkBranchMeta};
+use agx::fork::{
+    checkout_branch, diff_refs, fork_session, link_child_session_to_branch, list_branches,
+    load_branch, ForkBranchMeta,
+};
+use agx::pr::generate_pr_attachment;
+use agx::setup::{run_init, InitOptions};
 use agx::handoff::{
     auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, init_pre_handoff_hook,
     launch_handoff_interactive, render_indexed_transcript, run_pre_handoff_hook, HandoffPack,
@@ -308,6 +313,41 @@ enum Commands {
     },
     /// Print the Open Agent Session JSON Schema v1 (Draft 2020-12)
     Schema,
+    /// Auto-detect installed agents and register agx MCP Server + lifecycle hooks (backup-first, non-destructive)
+    Init {
+        /// Restrict setup to a single agent (claude-code | codex | cline | kiro | gemini)
+        #[arg(long)]
+        agent: Option<String>,
+        /// Preview planned configuration changes without modifying any files
+        #[arg(long)]
+        dry_run: bool,
+        /// Only configure MCP Server entries
+        #[arg(long)]
+        mcp_only: bool,
+        /// Only configure lifecycle hooks
+        #[arg(long)]
+        hooks_only: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate a redacted, GitHub-ready PR Reasoning Attachment (Summary, Decisions, Lessons, Excerpt)
+    Pr {
+        session_id: String,
+        /// Optional 1-based inclusive turn range (e.g. 5..12)
+        #[arg(long)]
+        turns: Option<String>,
+        /// Write Markdown to a file instead of stdout
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+        /// Copy generated PR attachment to clipboard
+        #[arg(long)]
+        copy: bool,
+    },
+    /// Link a child session back to a forked branch so lineage stays connected across agents
+    Link {
+        branch_name: String,
+        child_session_id: String,
+    },
 }
 
 fn find_session<'a>(sessions: &'a [Session], query: &str) -> Result<&'a Session> {
@@ -1355,6 +1395,96 @@ fn main() -> Result<()> {
         }
         Commands::Schema => {
             print!("{AGENT_SESSION_SCHEMA_V1}");
+        }
+        Commands::Init {
+            agent,
+            dry_run,
+            mcp_only,
+            hooks_only,
+            json,
+        } => {
+            let report = run_init(&InitOptions {
+                agent_filter: agent,
+                dry_run,
+                mcp_only,
+                hooks_only,
+                agx_bin_override: None,
+            })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "agx init ({}) · detected: {}",
+                    if report.dry_run { "dry-run" } else { "applied" },
+                    if report.detected_agents.is_empty() {
+                        "none".to_string()
+                    } else {
+                        report.detected_agents.join(", ")
+                    }
+                );
+                for a in &report.actions {
+                    let glyph = match a.status.as_str() {
+                        "configured" => "✓",
+                        "already_configured" => "·",
+                        "dry_run" => "~",
+                        _ => "○",
+                    };
+                    println!(
+                        "  {glyph} [{:<11} {:<11}] {} ({})",
+                        a.agent, a.component, a.detail, a.target_path
+                    );
+                }
+            }
+        }
+        Commands::Pr {
+            session_id,
+            turns,
+            output,
+            copy,
+        } => {
+            let discovered = discover_all_sessions(&host_id, true, true);
+            let s = find_session(&discovered, &session_id)?.clone();
+            let att = generate_pr_attachment(&s, turns.as_deref())?;
+            if copy {
+                let how = copy_to_clipboard(&att.markdown)?;
+                eprintln!(
+                    "[agx] {how} ({}/{} turns, {} secret(s) redacted)",
+                    att.included_turns, att.total_turns, att.redacted_secrets
+                );
+            }
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&out_path, &att.markdown)?;
+                println!(
+                    "Wrote PR reasoning attachment ({}/{} turns, {} secret(s) redacted) -> {}",
+                    att.included_turns,
+                    att.total_turns,
+                    att.redacted_secrets,
+                    out_path.display()
+                );
+            } else {
+                print!("{}", att.markdown);
+            }
+        }
+        Commands::Link {
+            branch_name,
+            child_session_id,
+        } => {
+            let discovered = discover_all_sessions(&host_id, true, true);
+            let child = find_session(&discovered, &child_session_id)?.clone();
+            let meta = link_child_session_to_branch(&branch_name, &child, &host_id)?;
+            println!(
+                "Linked {}:{} -> branch {} (root: {}, {} linked child(ren))",
+                child.agent,
+                child.id,
+                meta.branch_id,
+                meta.root_session_id,
+                meta.linked_child_sessions.len()
+            );
         }
     }
     Ok(())

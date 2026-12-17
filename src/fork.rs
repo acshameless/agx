@@ -6,7 +6,7 @@ use crate::handoff::{
     auto_match_local_cwd, render_indexed_transcript, run_pre_handoff_hook, HandoffPack,
 };
 use crate::model::{EnvDiff, EnvFingerprint, Lineage, NormalizedMessage, Session, SyncState};
-use crate::store::{load_store, store_key};
+use crate::store::{load_store, store_key, update_store, CachedSessionMeta};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,8 @@ pub struct ForkBranchMeta {
     pub used_tools: Vec<String>,
     #[serde(default)]
     pub turn_count: usize,
+    #[serde(default)]
+    pub linked_child_sessions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -618,6 +620,7 @@ pub fn fork_session(
         touched_files: source_touched_files,
         used_tools,
         turn_count: sliced_msgs.len(),
+        linked_child_sessions: Vec::new(),
     };
 
     fs::create_dir_all(&bdir)?;
@@ -814,6 +817,43 @@ fn diff_ordered(a: &[String], b: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// Link a newly created child session (from any agent) back to its forked branch under `~/.agx/forks/`
+/// and persist its full `Lineage` into `~/.agx/summaries.json` (never modifying native agent files).
+pub fn link_child_session_to_branch(
+    branch_ref: &str,
+    child: &Session,
+    host_id: &str,
+) -> Result<ForkBranchMeta> {
+    let mut meta = resolve_branch(branch_ref)?;
+    let child_ref = format!("{}:{}", child.agent, child.id);
+    if !meta.linked_child_sessions.contains(&child_ref) {
+        meta.linked_child_sessions.push(child_ref);
+    }
+    let now = Utc::now().to_rfc3339();
+    meta.updated_at = now.clone();
+    let bdir = branch_dir(&meta.branch_id);
+    atomic_write_json(&bdir.join("branch.json"), &meta)?;
+
+    let lineage = Lineage {
+        root_session_id: meta.root_session_id.clone(),
+        origin_host: meta.lineage.origin_host.clone(),
+        origin_agent: meta.lineage.origin_agent.clone(),
+        branch: meta.name.clone(),
+        parent: Some(meta.branch_id.clone()),
+        fork_turn: Some(meta.fork_turn),
+    };
+    let child_key = store_key(host_id, &child.agent, &child.id, child.is_remote);
+    update_store(|store| {
+        let entry = store.entry(child_key).or_insert_with(CachedSessionMeta::default);
+        entry.lineage = Some(lineage);
+        entry.cwd = child.cwd.clone();
+        entry.mtime = child.mtime;
+        entry.updated_at = now;
+    })?;
+
+    Ok(meta)
 }
 
 pub fn diff_refs(left_ref: &str, right_ref: &str) -> Result<SessionDiff> {
