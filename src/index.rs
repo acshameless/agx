@@ -1,14 +1,17 @@
 use crate::adapters::{discover_all_sessions, parse_messages_for_session};
-use crate::config::index_db_path;
+use crate::config::{index_db_path, load_config, EmbeddingConfig};
 use crate::model::{NormalizedMessage, Session};
+use crate::redact::{redact_text, RedactionStats};
 use crate::store::{load_store, store_key, CachedSessionMeta};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 pub const EMBEDDING_DIM: usize = 256;
 
@@ -336,7 +339,8 @@ impl SearchIndex {
     }
 
     fn search_semantic(&self, query: &str, filter: &SearchFilter) -> Result<Vec<SearchHit>> {
-        let q_vec = embed_text(query);
+        let embed_cfg = load_config().embedding;
+        let q_vec = embed_text_with_config(&embed_cfg, query);
         if q_vec.iter().all(|v| *v == 0.0) {
             return Ok(Vec::new());
         }
@@ -350,7 +354,11 @@ impl SearchIndex {
         let rows = stmt.query_map([], |row| {
             let blob: Vec<u8> = row.get(14)?;
             let doc_vec = decode_f32_blob(&blob);
-            let sim = cosine_similarity(&q_vec, &doc_vec) as f64;
+            let sim = if doc_vec.len() == q_vec.len() {
+                cosine_similarity(&q_vec, &doc_vec) as f64
+            } else {
+                0.0
+            };
             row_to_search_hit(row, sim, None, Some(sim))
         })?;
         let mut out = Vec::new();
@@ -447,14 +455,114 @@ fn upsert_doc_in_tx(tx: &Connection, doc: &IndexableDoc, content_hash: &str) -> 
         "{}\n{}\n{}\n{}\n{}\n{}",
         doc.title, doc.summary, tags_text, decisions_text, lessons_text, transcript_text
     );
-    let vec = embed_text(&combined_text);
+    let embed_cfg = load_config().embedding;
+    let vec = embed_text_with_config(&embed_cfg, &combined_text);
+    let dim = vec.len() as i64;
     let blob = encode_f32_blob(&vec);
     tx.execute(
         "INSERT OR REPLACE INTO session_vectors (session_key, dim, vec) VALUES (?1, ?2, ?3)",
-        params![&doc.session_key, EMBEDDING_DIM as i64, blob],
+        params![&doc.session_key, dim, blob],
     )?;
 
     Ok(())
+}
+
+/// Pluggable embedding engine:
+/// - `offline` (default): deterministic 256-dim local hash embedding (zero network).
+/// - `ollama`: local Ollama `/api/embed` (or `/api/embeddings`), e.g. `nomic-embed-text` / `bge-m3`.
+/// - `openai`: OpenAI-compatible `/v1/embeddings` endpoint with Bearer API key from env.
+/// Always redacts secrets before any HTTP call and transparently falls back to offline on error.
+pub fn embed_text_with_config(cfg: &EmbeddingConfig, text: &str) -> Vec<f32> {
+    let mode = cfg.mode.trim().to_ascii_lowercase();
+    if mode == "ollama" || mode == "openai" {
+        if let Ok(v) = embed_via_http(cfg, &mode, text) {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+    }
+    embed_text(text)
+}
+
+fn embed_via_http(cfg: &EmbeddingConfig, mode: &str, text: &str) -> Result<Vec<f32>> {
+    let endpoint = if !cfg.endpoint.trim().is_empty() {
+        cfg.endpoint.trim().to_string()
+    } else if mode == "ollama" {
+        "http://127.0.0.1:11434/api/embed".to_string()
+    } else {
+        "https://api.openai.com/v1/embeddings".to_string()
+    };
+
+    let model = if !cfg.model.trim().is_empty() {
+        cfg.model.trim().to_string()
+    } else if mode == "ollama" {
+        "nomic-embed-text".to_string()
+    } else {
+        "text-embedding-3-small".to_string()
+    };
+
+    // Always redact secrets before sending text to any embedding endpoint
+    let mut stats = RedactionStats::default();
+    let redacted = redact_text(text, &mut stats);
+    let safe_input: String = redacted.chars().take(6000).collect();
+
+    let body = if mode == "ollama" && endpoint.ends_with("/api/embeddings") {
+        serde_json::json!({ "model": model, "prompt": safe_input })
+    } else {
+        serde_json::json!({ "model": model, "input": safe_input })
+    };
+
+    let timeout = Duration::from_secs(cfg.timeout_secs.max(1));
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(timeout)
+        .timeout_read(timeout)
+        .timeout_write(timeout)
+        .build();
+
+    let mut req = agent
+        .post(&endpoint)
+        .set("Content-Type", "application/json");
+
+    let key_env = if !cfg.api_key_env.trim().is_empty() {
+        Some(cfg.api_key_env.trim())
+    } else if mode == "openai" {
+        Some("OPENAI_API_KEY")
+    } else {
+        None
+    };
+    if let Some(env_name) = key_env {
+        if let Ok(key) = std::env::var(env_name) {
+            if !key.trim().is_empty() {
+                req = req.set("Authorization", &format!("Bearer {}", key.trim()));
+            }
+        }
+    }
+
+    let resp = req
+        .send_string(&serde_json::to_string(&body)?)
+        .map_err(|e| anyhow!("embedding HTTP request failed: {e}"))?;
+    let raw = resp.into_string()?;
+    let val: Value = serde_json::from_str(&raw)?;
+
+    // Support OpenAI (`data[0].embedding`), Ollama `/api/embed` (`embeddings[0]`), and legacy Ollama (`embedding`)
+    let arr = val
+        .pointer("/data/0/embedding")
+        .or_else(|| val.pointer("/embeddings/0"))
+        .or_else(|| val.get("embedding"))
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow!("missing embedding vector in HTTP response"))?;
+
+    let mut vec: Vec<f32> = arr
+        .iter()
+        .filter_map(|x| x.as_f64().map(|f| f as f32))
+        .collect();
+    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-8 {
+        for x in &mut vec {
+            *x /= norm;
+        }
+    }
+    Ok(vec)
 }
 
 fn row_to_search_hit(

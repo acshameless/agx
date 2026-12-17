@@ -4,6 +4,41 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingConfig {
+    /// "offline" (default, 100% zero-network) | "ollama" | "openai"
+    #[serde(default = "default_embedding_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub api_key_env: String,
+    #[serde(default = "default_embedding_timeout")]
+    pub timeout_secs: u64,
+}
+
+fn default_embedding_mode() -> String {
+    "offline".into()
+}
+
+fn default_embedding_timeout() -> u64 {
+    10
+}
+
+impl Default for EmbeddingConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_embedding_mode(),
+            endpoint: String::new(),
+            model: String::new(),
+            api_key_env: String::new(),
+            timeout_secs: default_embedding_timeout(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DistillerConfig {
     #[serde(default = "default_distiller_mode")]
     pub mode: String, // "offline" | "http"
@@ -127,6 +162,8 @@ pub struct AgxConfig {
     #[serde(default)]
     pub distiller: DistillerConfig,
     #[serde(default)]
+    pub embedding: EmbeddingConfig,
+    #[serde(default)]
     pub auto_sync_rules: AutoSyncRules,
     #[serde(default)]
     pub e2ee: E2eeConfig,
@@ -172,6 +209,7 @@ impl Default for AgxConfig {
             default_branch: default_branch(),
             redact_secrets: default_redact_secrets(),
             distiller: DistillerConfig::default(),
+            embedding: EmbeddingConfig::default(),
             auto_sync_rules: AutoSyncRules::default(),
             e2ee: E2eeConfig::default(),
         }

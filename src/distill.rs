@@ -43,9 +43,8 @@ pub fn distill_session(
     session: &Session,
     msgs: &[NormalizedMessage],
 ) -> DistillationOutput {
-    if cfg.distiller.mode.trim().eq_ignore_ascii_case("http")
-        && !cfg.distiller.endpoint.trim().is_empty()
-    {
+    let mode = cfg.distiller.mode.trim().to_ascii_lowercase();
+    if mode == "http" || mode == "ollama" || mode == "openai" {
         if let Ok(out) = distill_with_http(cfg, session, msgs) {
             return out;
         }
@@ -175,9 +174,8 @@ pub fn distill_and_save(
     let out = distill_session(cfg, session, msgs);
     let key = store_key(host_id, &session.agent, &session.id, session.is_remote);
     let now = Utc::now().to_rfc3339();
-    let mode_source = if cfg.distiller.mode.eq_ignore_ascii_case("http")
-        && !cfg.distiller.endpoint.trim().is_empty()
-    {
+    let mode_low = cfg.distiller.mode.trim().to_ascii_lowercase();
+    let mode_source = if mode_low == "http" || mode_low == "ollama" || mode_low == "openai" {
         "llm".to_string()
     } else {
         "heuristic".to_string()
@@ -236,10 +234,17 @@ fn distill_with_http(
     session: &Session,
     msgs: &[NormalizedMessage],
 ) -> Result<DistillationOutput> {
-    let endpoint = cfg.distiller.endpoint.trim();
-    if endpoint.is_empty() {
+    let mode = cfg.distiller.mode.trim().to_ascii_lowercase();
+    let endpoint_owned = if !cfg.distiller.endpoint.trim().is_empty() {
+        cfg.distiller.endpoint.trim().to_string()
+    } else if mode == "ollama" {
+        "http://127.0.0.1:11434/api/chat".to_string()
+    } else if mode == "openai" {
+        "https://api.openai.com/v1/chat/completions".to_string()
+    } else {
         return Err(anyhow!("Empty distiller endpoint"));
-    }
+    };
+    let endpoint = endpoint_owned.as_str();
 
     let mut stats = RedactionStats::default();
     let excerpt = msgs
@@ -272,7 +277,7 @@ fn distill_with_http(
         cfg.distiller.model.trim()
     };
 
-    let body = if endpoint.contains("/chat/completions") {
+    let body = if endpoint.contains("/chat/completions") || mode == "openai" {
         serde_json::json!({
             "model": model,
             "messages": [
@@ -285,6 +290,7 @@ fn distill_with_http(
         serde_json::json!({
             "model": model,
             "stream": false,
+            "format": "json",
             "messages": [
                 {"role": "system", "content": "Return strictly valid JSON matching the requested schema."},
                 {"role": "user", "content": prompt}

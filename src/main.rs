@@ -127,15 +127,30 @@ enum Commands {
         /// Environment variable name holding E2EE passphrase
         #[arg(long)]
         passphrase_env: Option<String>,
-        /// Distiller mode: offline | http
+        /// Distiller mode: offline | ollama | openai | http
         #[arg(long)]
         distiller_mode: Option<String>,
-        /// Optional HTTP distiller endpoint URL (used only when distiller_mode=http)
+        /// Optional HTTP/Ollama distiller endpoint URL
         #[arg(long)]
         distiller_endpoint: Option<String>,
-        /// Model name for HTTP distiller
+        /// Model name for distiller (e.g. qwen2.5:7b or gpt-4o-mini)
         #[arg(long)]
         distiller_model: Option<String>,
+        /// Environment variable name holding distiller API key (e.g. OPENAI_API_KEY)
+        #[arg(long)]
+        distiller_api_key_env: Option<String>,
+        /// Embedding mode: offline | ollama | openai
+        #[arg(long)]
+        embed_mode: Option<String>,
+        /// Optional embedding endpoint URL (defaults to Ollama /api/embed or OpenAI /v1/embeddings)
+        #[arg(long)]
+        embed_endpoint: Option<String>,
+        /// Embedding model name (e.g. nomic-embed-text, bge-m3, text-embedding-3-small)
+        #[arg(long)]
+        embed_model: Option<String>,
+        /// Environment variable name holding embedding API key
+        #[arg(long)]
+        embed_api_key_env: Option<String>,
         /// Enable/disable rule-based hook auto-sync
         #[arg(long)]
         auto_sync_rules: Option<bool>,
@@ -750,6 +765,11 @@ fn main() -> Result<()> {
             distiller_mode,
             distiller_endpoint,
             distiller_model,
+            distiller_api_key_env,
+            embed_mode,
+            embed_endpoint,
+            embed_model,
+            embed_api_key_env,
             auto_sync_rules,
             auto_sync_min_turns,
             auto_sync_agents,
@@ -836,9 +856,9 @@ fn main() -> Result<()> {
             }
             if let Some(dm) = distiller_mode {
                 let dml = dm.trim().to_ascii_lowercase();
-                if dml != "offline" && dml != "http" {
+                if dml != "offline" && dml != "ollama" && dml != "openai" && dml != "http" {
                     return Err(anyhow!(
-                        "Invalid distiller mode `{dm}` (choose `offline` or `http`)"
+                        "Invalid distiller mode `{dm}` (choose `offline`, `ollama`, `openai`, or `http`)"
                     ));
                 }
                 cfg.distiller.mode = dml;
@@ -850,6 +870,32 @@ fn main() -> Result<()> {
             }
             if let Some(dmod) = distiller_model {
                 cfg.distiller.model = dmod;
+                changed = true;
+            }
+            if let Some(dkey) = distiller_api_key_env {
+                cfg.distiller.api_key_env = dkey;
+                changed = true;
+            }
+            if let Some(em) = embed_mode {
+                let eml = em.trim().to_ascii_lowercase();
+                if eml != "offline" && eml != "ollama" && eml != "openai" {
+                    return Err(anyhow!(
+                        "Invalid embed mode `{em}` (choose `offline`, `ollama`, or `openai`)"
+                    ));
+                }
+                cfg.embedding.mode = eml;
+                changed = true;
+            }
+            if let Some(eep) = embed_endpoint {
+                cfg.embedding.endpoint = eep;
+                changed = true;
+            }
+            if let Some(emod) = embed_model {
+                cfg.embedding.model = emod;
+                changed = true;
+            }
+            if let Some(ekey) = embed_api_key_env {
+                cfg.embedding.api_key_env = ekey;
                 changed = true;
             }
             if let Some(asr) = auto_sync_rules {
