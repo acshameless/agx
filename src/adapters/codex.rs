@@ -116,7 +116,7 @@ impl AgentAdapter for CodexAdapter {
                 continue;
             }
             let text = extract_codex_text(payload.get("content").or_else(|| v.get("content")));
-            if !text.trim().is_empty() {
+            if !text.trim().is_empty() && !(role == "user" && is_codex_boilerplate(&text)) {
                 out.push(NormalizedMessage {
                     role,
                     mode: None,
@@ -137,15 +137,35 @@ impl AgentAdapter for CodexAdapter {
     }
 }
 
+fn is_codex_boilerplate(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("<environment_context>")
+        || t.starts_with("<permissions")
+        || t.starts_with("<collaboration_mode>")
+        || t.starts_with("<user_instructions>")
+        || t.starts_with("<INSTRUCTIONS>")
+        || t.starts_with("# AGENTS.md")
+}
+
 fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
+    collect_jsonl_depth(dir, out, 0);
+}
+
+fn collect_jsonl_depth(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 10 {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let p = entry.path();
-        if p.is_dir() {
-            collect_jsonl(&p, out);
-        } else if p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+        if ft.is_dir() {
+            collect_jsonl_depth(&p, out, depth + 1);
+        } else if ft.is_file() && p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
             out.push(p);
         }
     }
@@ -210,8 +230,10 @@ fn peek_codex_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<St
                     .unwrap_or("")
                     .to_string()
             };
-            if let Some(first) = candidate.lines().find(|l| !l.trim().is_empty()) {
-                title = first.trim().chars().take(100).collect();
+            if !candidate.trim().is_empty() && !is_codex_boilerplate(&candidate) {
+                if let Some(first) = candidate.lines().find(|l| !l.trim().is_empty()) {
+                    title = first.trim().chars().take(100).collect();
+                }
             }
         }
         if payload.get("type").and_then(|t| t.as_str()) == Some("function_call") {

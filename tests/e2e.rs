@@ -289,7 +289,7 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     };
     save_config(&cfg_a).unwrap();
 
-    assert_eq!(builtin_adapters().len(), 5);
+    assert_eq!(builtin_adapters().len(), 9);
     let sessions_a = discover_all_sessions("linux-a", false, false);
     assert_eq!(
         sessions_a.len(),

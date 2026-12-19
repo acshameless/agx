@@ -302,6 +302,7 @@ fn test_h5_distill_and_markdown_redact_secrets() {
 
 #[test]
 fn test_h9_git_status_porcelain_utf8_filename_no_panic() {
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let sb = HomeSandbox::new("h9");
     let repo = sb.root.join("repo");
     fs::create_dir_all(&repo).unwrap();

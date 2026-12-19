@@ -214,7 +214,7 @@ fn test_open_agent_session_schema_validates_all_five_builtins_and_rejects_invali
     let home = HomeGuard::new("schema_builtins");
     seed_five_builtin_fixtures(home.path());
 
-    assert_eq!(builtin_adapters().len(), 5);
+    assert_eq!(builtin_adapters().len(), 9);
 
     let native_roots = [".claude", ".codex", ".cline", ".kiro", ".gemini"];
     let before = snapshot_roots(home.path(), &native_roots);
@@ -493,7 +493,7 @@ resume_command = ["custom-plug", "--resume", "{{id}}"]
     let before = snapshot_roots(home.path(), &watched_roots);
 
     // Built-in precedence check
-    assert_eq!(builtin_adapters().len(), 5);
+    assert_eq!(builtin_adapters().len(), 9);
     let all = all_adapters();
     let claude = all.iter().find(|a| a.id() == "claude-code").unwrap();
     assert_eq!(

@@ -1,9 +1,13 @@
+pub mod antigravity;
 pub mod claude_code;
 pub mod cline;
 pub mod codex;
 pub mod declarative;
 pub mod gemini;
+pub mod hermes;
 pub mod kiro;
+pub mod opencode;
+pub mod reasonix;
 
 use crate::model::{CanonicalMessagesEnvelope, NormalizedMessage, Session, SyncState};
 use crate::store::{load_store, store_key};
@@ -40,6 +44,10 @@ pub fn builtin_adapters() -> Vec<Box<dyn AgentAdapter>> {
         Box::new(cline::ClineAdapter),
         Box::new(kiro::KiroAdapter),
         Box::new(gemini::GeminiAdapter),
+        Box::new(opencode::OpenCodeAdapter),
+        Box::new(reasonix::ReasonixAdapter),
+        Box::new(hermes::HermesAdapter),
+        Box::new(antigravity::AntigravityAdapter),
     ]
 }
 
