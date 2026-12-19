@@ -18,6 +18,12 @@ pub const KDF_NAME: &str = "argon2id";
 pub const DEFAULT_ARGON2_M_COST: u32 = 19456;
 pub const DEFAULT_ARGON2_T_COST: u32 = 2;
 pub const DEFAULT_ARGON2_P_COST: u32 = 1;
+pub const MIN_ARGON2_M_COST: u32 = 19456;
+pub const MAX_ARGON2_M_COST: u32 = 262_144; // 256 MiB
+pub const MAX_ARGON2_T_COST: u32 = 16;
+pub const MAX_ARGON2_P_COST: u32 = 8;
+pub const MIN_SALT_LEN: usize = 8;
+pub const MAX_SALT_LEN: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KdfParams {
@@ -60,8 +66,25 @@ fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+fn escape_aad_part(s: &str) -> String {
+    s.replace('%', "%25").replace(':', "%3A")
+}
+
 pub fn session_aad(host: &str, agent: &str, sid: &str) -> String {
-    format!("agx:v1:{host}:{agent}:{sid}")
+    format!(
+        "agx:v1:{}:{}:{}",
+        escape_aad_part(host),
+        escape_aad_part(agent),
+        escape_aad_part(sid)
+    )
+}
+
+pub fn session_messages_aad(host: &str, agent: &str, sid: &str) -> String {
+    format!("{}:messages", session_aad(host, agent, sid))
+}
+
+pub fn session_meta_aad(host: &str, agent: &str, sid: &str) -> String {
+    format!("{}:meta", session_aad(host, agent, sid))
 }
 
 /// Resolve E2EE passphrase in priority order:
@@ -115,11 +138,17 @@ fn derive_key(
     if passphrase.is_empty() {
         return Err(anyhow!("E2EE passphrase cannot be empty"));
     }
-    if salt.len() < 8 {
+    if salt.len() < MIN_SALT_LEN || salt.len() > MAX_SALT_LEN {
         return Err(anyhow!("Invalid KDF salt length"));
     }
-    if kdf_params.m_cost == 0 || kdf_params.t_cost == 0 || kdf_params.p_cost == 0 {
-        return Err(anyhow!("Invalid Argon2id KDF parameters"));
+    if kdf_params.m_cost < MIN_ARGON2_M_COST
+        || kdf_params.m_cost > MAX_ARGON2_M_COST
+        || kdf_params.t_cost == 0
+        || kdf_params.t_cost > MAX_ARGON2_T_COST
+        || kdf_params.p_cost == 0
+        || kdf_params.p_cost > MAX_ARGON2_P_COST
+    {
+        return Err(anyhow!("Invalid or out-of-bounds Argon2id KDF parameters"));
     }
 
     let pass_digest = sha256_bytes(passphrase.as_bytes());
@@ -197,7 +226,11 @@ pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str, aad: &str) -> Result<En
     })
 }
 
-pub fn decrypt_bytes(env: &EncryptedEnvelope, passphrase: &str) -> Result<Vec<u8>> {
+pub fn decrypt_bytes(
+    env: &EncryptedEnvelope,
+    passphrase: &str,
+    expected_aad: &str,
+) -> Result<Vec<u8>> {
     if env.version != ENVELOPE_VERSION {
         return Err(anyhow!("Unsupported encrypted envelope version {}", env.version));
     }
@@ -206,6 +239,9 @@ pub fn decrypt_bytes(env: &EncryptedEnvelope, passphrase: &str) -> Result<Vec<u8
     }
     if env.kdf != KDF_NAME {
         return Err(anyhow!("Unsupported KDF `{}`", env.kdf));
+    }
+    if env.aad != expected_aad {
+        return Err(anyhow!("Decryption failed: AAD mismatch"));
     }
 
     let salt = B64
@@ -228,7 +264,7 @@ pub fn decrypt_bytes(env: &EncryptedEnvelope, passphrase: &str) -> Result<Vec<u8
             XNonce::from_slice(&nonce),
             Payload {
                 msg: &ciphertext,
-                aad: env.aad.as_bytes(),
+                aad: expected_aad.as_bytes(),
             },
         )
         .map_err(|_| anyhow!("Decryption failed: invalid passphrase, AAD, or corrupted payload"))?;
@@ -244,8 +280,12 @@ pub fn encrypt_json<T: Serialize>(
     encrypt_bytes(&json_bytes, passphrase, aad)
 }
 
-pub fn decrypt_json<T: DeserializeOwned>(env: &EncryptedEnvelope, passphrase: &str) -> Result<T> {
-    let bytes = decrypt_bytes(env, passphrase)?;
+pub fn decrypt_json<T: DeserializeOwned>(
+    env: &EncryptedEnvelope,
+    passphrase: &str,
+    expected_aad: &str,
+) -> Result<T> {
+    let bytes = decrypt_bytes(env, passphrase, expected_aad)?;
     let val = serde_json::from_slice(&bytes)
         .context("Failed to deserialize decrypted JSON payload")?;
     Ok(val)
@@ -272,23 +312,32 @@ mod tests {
         let env_json = serde_json::to_string(&env).unwrap();
         assert!(!env_json.contains("hello secret session transcript"));
 
-        let dec = decrypt_bytes(&env, "correct-horse-battery").unwrap();
+        let dec = decrypt_bytes(&env, "correct-horse-battery", &aad).unwrap();
         assert_eq!(dec, msg);
 
         // Wrong passphrase must fail
-        assert!(decrypt_bytes(&env, "wrong-passphrase").is_err());
+        assert!(decrypt_bytes(&env, "wrong-passphrase", &aad).is_err());
 
-        // Tampered AAD must fail
+        // Mismatched expected AAD must fail (cross-session ciphertext swap defense)
+        assert!(decrypt_bytes(&env, "correct-horse-battery", "agx:v1:mac-a:claude-code:other").is_err());
+
+        // Tampered envelope AAD must fail
         let mut tampered_aad = env.clone();
         tampered_aad.aad = "agx:v1:mac-a:claude-code:other".into();
-        assert!(decrypt_bytes(&tampered_aad, "correct-horse-battery").is_err());
+        assert!(decrypt_bytes(&tampered_aad, "correct-horse-battery", &aad).is_err());
+        assert!(decrypt_bytes(&tampered_aad, "correct-horse-battery", "agx:v1:mac-a:claude-code:other").is_err());
+
+        // Excessive Argon2id KDF parameters must be rejected (DoS defense)
+        let mut huge_kdf = env.clone();
+        huge_kdf.kdf_params.m_cost = MAX_ARGON2_M_COST + 1;
+        assert!(decrypt_bytes(&huge_kdf, "correct-horse-battery", &aad).is_err());
 
         // Tampered ciphertext must fail
         let mut tampered_ct = env;
         let mut ct_bytes = B64.decode(&tampered_ct.ciphertext_b64).unwrap();
         ct_bytes[0] ^= 0xff;
         tampered_ct.ciphertext_b64 = B64.encode(ct_bytes);
-        assert!(decrypt_bytes(&tampered_ct, "correct-horse-battery").is_err());
+        assert!(decrypt_bytes(&tampered_ct, "correct-horse-battery", &aad).is_err());
     }
 
     #[test]
@@ -302,8 +351,9 @@ mod tests {
             title: "Fix OAuth refresh".into(),
             turns: 4,
         };
-        let env = encrypt_json(&sample, "pass-cache-test", "agx:v1:h:a:s").unwrap();
-        let dec1: Sample = decrypt_json(&env, "pass-cache-test").unwrap();
+        let aad = "agx:v1:h:a:s:meta";
+        let env = encrypt_json(&sample, "pass-cache-test", aad).unwrap();
+        let dec1: Sample = decrypt_json(&env, "pass-cache-test", aad).unwrap();
         assert_eq!(dec1, sample);
 
         // Second decrypt hits in-memory KDF cache
@@ -313,7 +363,7 @@ mod tests {
         );
         assert!(kdf_cache().lock().unwrap().contains_key(&cache_key));
 
-        let dec2: Sample = decrypt_json(&env, "pass-cache-test").unwrap();
+        let dec2: Sample = decrypt_json(&env, "pass-cache-test", aad).unwrap();
         assert_eq!(dec2, sample);
     }
 

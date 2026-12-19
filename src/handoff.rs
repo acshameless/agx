@@ -292,6 +292,31 @@ pub fn run_pre_handoff_hook(
 }
 
 /// Generate a complete cross-machine / cross-agent Handoff Pack (`handoff.md` + `transcript.md` + `latest.md`).
+pub fn safe_handoff_dir_slug(prefix: &str, id: &str) -> String {
+    let clean = |s: &str| -> String {
+        let mut out: String = s
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        while out.contains("..") {
+            out = out.replace("..", "_");
+        }
+        let trimmed = out.trim_matches('_');
+        if trimmed.is_empty() {
+            "session".to_string()
+        } else {
+            trimmed.chars().take(96).collect()
+        }
+    };
+    format!("{}__{}", clean(prefix), clean(id))
+}
+
 pub fn generate_handoff_pack(
     session: &Session,
     target_host: &str,
@@ -312,7 +337,7 @@ pub fn generate_handoff_pack(
     let diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
     let hook_result = run_pre_handoff_hook(session, target_agent, target_cwd, &diff);
 
-    let out_dir = handoffs_dir().join(format!("{}__{}", session.agent, session.id));
+    let out_dir = handoffs_dir().join(safe_handoff_dir_slug(&session.agent, &session.id));
     fs::create_dir_all(&out_dir)?;
     let transcript_md_path = out_dir.join("transcript.md");
     let handoff_md_path = out_dir.join("handoff.md");

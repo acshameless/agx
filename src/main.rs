@@ -467,7 +467,7 @@ fn generate_sliced_handoff_pack(
     let diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
     let hook_result = run_pre_handoff_hook(session, target_agent, target_cwd, &diff);
 
-    let out_dir = handoffs_dir().join(format!("{}__{}", session.agent, session.id));
+    let out_dir = handoffs_dir().join(agx::handoff::safe_handoff_dir_slug(&session.agent, &session.id));
     fs::create_dir_all(&out_dir)?;
     let transcript_md_path = out_dir.join("transcript.md");
     let handoff_md_path = out_dir.join("handoff.md");

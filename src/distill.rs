@@ -153,7 +153,24 @@ pub fn distill_session_offline(
     }
 
     let tags = infer_tags(session, msgs);
-    let summary = build_concise_summary(session, msgs);
+    let mut rstats = RedactionStats::default();
+    let summary = redact_text(&build_concise_summary(session, msgs), &mut rstats);
+    let decisions = decisions
+        .into_iter()
+        .map(|d| redact_text(&d, &mut rstats))
+        .collect();
+    let lessons = lessons
+        .into_iter()
+        .map(|l| redact_text(&l, &mut rstats))
+        .collect();
+    let root_causes = root_causes
+        .into_iter()
+        .map(|r| redact_text(&r, &mut rstats))
+        .collect();
+    let actions = actions
+        .into_iter()
+        .map(|a| redact_text(&a, &mut rstats))
+        .collect();
 
     DistillationOutput {
         summary,
@@ -554,7 +571,8 @@ pub fn format_skill_md(knowledge: &DistilledKnowledge) -> String {
             s.agent, s.id, s.host, s.updated_at, s.summary
         ));
     }
-    md
+    let mut rstats = RedactionStats::default();
+    redact_text(&md, &mut rstats)
 }
 
 pub fn format_runbook_md(knowledge: &DistilledKnowledge) -> String {
@@ -629,7 +647,8 @@ pub fn format_runbook_md(knowledge: &DistilledKnowledge) -> String {
             s.agent, s.id, s.host, s.updated_at, s.summary
         ));
     }
-    md
+    let mut rstats = RedactionStats::default();
+    redact_text(&md, &mut rstats)
 }
 
 pub fn write_distilled_output(

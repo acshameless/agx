@@ -57,13 +57,52 @@ fn backup_once(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 fn atomic_write_str(path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = PathBuf::from(format!("{}.agx.tmp", path.display()));
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
+
+    #[cfg(unix)]
+    let target_mode: u32 = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0o600)
+    };
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = PathBuf::from(format!(
+        "{}.agx.{}.{}.tmp",
+        path.display(),
+        std::process::id(),
+        nanos
+    ));
+    {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(target_mode);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -138,7 +177,7 @@ fn configure_claude_stop_hook(
     agx_bin: &str,
     dry_run: bool,
 ) -> Result<InitActionReport> {
-    let hook_cmd = format!("{agx_bin} hook claude-code stop");
+    let hook_cmd = format!("{} hook claude-code stop", shell_single_quote(agx_bin));
     let mut root: Value = if path.is_file() {
         let raw = fs::read_to_string(path).unwrap_or_default();
         if raw.trim().is_empty() {
@@ -258,7 +297,22 @@ fn configure_codex_toml(
     }
 
     if want_hook {
-        if existing.contains("hook\", \"codex\", \"notify") || existing.contains("hook codex notify") {
+        let parsed_toml = if existing.trim().is_empty() {
+            Ok(toml::Value::Table(toml::map::Map::new()))
+        } else {
+            toml::from_str::<toml::Value>(&existing)
+        };
+        let has_agx_notify = existing.contains("hook\", \"codex\", \"notify")
+            || existing.contains("hook codex notify");
+        let has_other_notify = parsed_toml
+            .as_ref()
+            .ok()
+            .and_then(|v| v.as_table())
+            .map(|t| t.contains_key("notify"))
+            .unwrap_or(false)
+            && !has_agx_notify;
+
+        if has_agx_notify {
             reports.push(InitActionReport {
                 agent: "codex".into(),
                 component: "hook".into(),
@@ -266,22 +320,33 @@ fn configure_codex_toml(
                 status: "already_configured".into(),
                 detail: "Codex notify hook already present".into(),
             });
+        } else if has_other_notify {
+            reports.push(InitActionReport {
+                agent: "codex".into(),
+                component: "hook".into(),
+                target_path: path.display().to_string(),
+                status: "skipped".into(),
+                detail: "Codex config.toml already defines a custom `notify` key; skipped to avoid duplicate TOML key".into(),
+            });
         } else {
             let line = format!(
                 "notify = [{:?}, \"hook\", \"codex\", \"notify\"]\n",
                 agx_bin
             );
-            // Place top-level `notify` before any `[table]` header so TOML stays valid
-            if let Some(pos) = updated.find("\n[") {
-                updated.insert_str(pos + 1, &format!("{line}\n"));
-            } else if updated.starts_with('[') {
-                updated = format!("{line}\n{updated}");
+            // Prepending top-level `notify` before any `[table]` header keeps TOML valid even
+            // when comments, arrays, or multiline strings contain `[`.
+            let candidate = if updated.trim().is_empty() {
+                line
             } else {
-                if !updated.is_empty() && !updated.ends_with('\n') {
-                    updated.push('\n');
-                }
-                updated.push_str(&line);
-            }
+                format!("{line}\n{updated}")
+            };
+            toml::from_str::<toml::Value>(&candidate).with_context(|| {
+                format!(
+                    "Refusing to write invalid TOML to {} after adding notify hook",
+                    path.display()
+                )
+            })?;
+            updated = candidate;
             changed = true;
             reports.push(InitActionReport {
                 agent: "codex".into(),
@@ -302,8 +367,13 @@ fn configure_codex_toml(
 }
 
 fn configure_cline_hook(path: &Path, agx_bin: &str, dry_run: bool) -> Result<InitActionReport> {
-    if path.is_file() {
-        let existing = fs::read_to_string(path).unwrap_or_default();
+    let existing_opt = if path.is_file() {
+        Some(fs::read_to_string(path).unwrap_or_default())
+    } else {
+        None
+    };
+
+    if let Some(ref existing) = existing_opt {
         if existing.contains("hook cline task-complete") {
             return Ok(InitActionReport {
                 agent: "cline".into(),
@@ -314,22 +384,56 @@ fn configure_cline_hook(path: &Path, agx_bin: &str, dry_run: bool) -> Result<Ini
             });
         }
     }
+
+    let quoted_cmd = format!("{} hook cline task-complete", shell_single_quote(agx_bin));
+
+    // Preserve any existing custom hook rather than overwriting it destructively.
+    let (new_script, detail_msg) = if let Some(existing) = existing_opt {
+        let first_line = existing.lines().next().unwrap_or("").trim();
+        let is_posix_shell = first_line.is_empty()
+            || !first_line.starts_with("#!")
+            || first_line.contains("sh")
+            || first_line.contains("bash")
+            || first_line.contains("zsh");
+        if !is_posix_shell {
+            return Ok(InitActionReport {
+                agent: "cline".into(),
+                component: "hook".into(),
+                target_path: path.display().to_string(),
+                status: "skipped".into(),
+                detail: format!(
+                    "existing non-shell TaskComplete hook ({first_line}); skipped to avoid overwriting custom logic"
+                ),
+            });
+        }
+        let mut merged = existing;
+        if !merged.is_empty() && !merged.ends_with('\n') {
+            merged.push('\n');
+        }
+        merged.push_str(&format!("# Added by agx init\n{quoted_cmd}\n"));
+        (
+            merged,
+            "appended agx hook to existing Cline TaskComplete script".to_string(),
+        )
+    } else {
+        (
+            format!("#!/usr/bin/env sh\n# Managed by agx init\n{quoted_cmd}\n"),
+            "installed executable Cline TaskComplete hook".to_string(),
+        )
+    };
+
     if dry_run {
         return Ok(InitActionReport {
             agent: "cline".into(),
             component: "hook".into(),
             target_path: path.display().to_string(),
             status: "dry_run".into(),
-            detail: format!("would write Cline TaskComplete hook invoking `{agx_bin} hook cline task-complete`"),
+            detail: format!("would configure Cline TaskComplete hook invoking `{quoted_cmd}`"),
         });
     }
 
     backup_once(path)?;
-    let script = format!(
-        "#!/usr/bin/env sh\n# Managed by agx init\n{:?} hook cline task-complete\n",
-        agx_bin
-    );
-    atomic_write_str(path, &script)?;
+    atomic_write_str(path, &new_script)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -341,7 +445,7 @@ fn configure_cline_hook(path: &Path, agx_bin: &str, dry_run: bool) -> Result<Ini
         component: "hook".into(),
         target_path: path.display().to_string(),
         status: "configured".into(),
-        detail: "installed executable Cline TaskComplete hook".into(),
+        detail: detail_msg,
     })
 }
 

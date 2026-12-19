@@ -814,9 +814,9 @@ fn tool_get_handoff(
 
     if write_files {
         let dir_slug = if let Some(ref bmeta) = resolved.branch_meta {
-            format!("fork__{}", bmeta.branch_id)
+            crate::handoff::safe_handoff_dir_slug("fork", &bmeta.branch_id)
         } else {
-            format!("{}__{}", resolved.session.agent, resolved.session.id)
+            crate::handoff::safe_handoff_dir_slug(&resolved.session.agent, &resolved.session.id)
         };
         let out_dir = handoffs_dir().join(dir_slug);
         if let Err(e) = fs::create_dir_all(&out_dir) {
@@ -1365,7 +1365,7 @@ mod tests {
     fn test_agxenc_adapter_decrypt_and_empty_transcript_range() {
         use crate::adapters::parse_messages_for_session;
         use crate::config::{save_config, AgxConfig, E2eeConfig};
-        use crate::crypto::{encrypt_bytes, session_aad};
+        use crate::crypto::{encrypt_bytes, session_messages_aad};
         use crate::model::{CanonicalMessage, CanonicalMessagesEnvelope, CANONICAL_SCHEMA_VERSION};
 
         let _guard = crate::ENV_TEST_LOCK.lock().unwrap();
@@ -1405,7 +1405,7 @@ mod tests {
             ],
         };
         let plaintext = serde_json::to_vec(&env_msgs).unwrap();
-        let aad = session_aad("host-a", "claude-code", "cc-enc-1");
+        let aad = session_messages_aad("host-a", "claude-code", "cc-enc-1");
         let encrypted = encrypt_bytes(&plaintext, "mcp-e2ee-secret", &aad).unwrap();
         let enc_path = home.join("messages.agxenc");
         fs::write(&enc_path, serde_json::to_vec(&encrypted).unwrap()).unwrap();

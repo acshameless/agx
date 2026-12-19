@@ -60,11 +60,26 @@ pub fn summaries_lock_path() -> PathBuf {
 }
 
 pub fn load_store() -> SummaryStore {
+    load_store_checked().unwrap_or_default()
+}
+
+pub fn load_store_checked() -> Result<SummaryStore> {
     let p = summaries_path();
-    fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    match fs::read_to_string(&p) {
+        Ok(raw) => {
+            if raw.trim().is_empty() {
+                return Ok(SummaryStore::new());
+            }
+            serde_json::from_str(&raw).map_err(|e| {
+                anyhow!(
+                    "Refusing to overwrite corrupted summary store {}: {e}",
+                    p.display()
+                )
+            })
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(SummaryStore::new()),
+        Err(e) => Err(anyhow!("Failed to read summary store {}: {e}", p.display())),
+    }
 }
 
 pub fn save_store(store: &SummaryStore) -> Result<()> {
@@ -72,9 +87,28 @@ pub fn save_store(store: &SummaryStore) -> Result<()> {
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(store)?)?;
-    fs::rename(tmp, p)?;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = p.with_extension(format!("json.{}.{}.tmp", std::process::id(), nanos));
+    let payload = serde_json::to_string_pretty(store)?;
+    {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(payload.as_bytes())?;
+        file.sync_all()?;
+    }
+    if let Err(e) = fs::rename(&tmp, &p) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -86,8 +120,9 @@ impl Drop for StoreLockGuard {
     }
 }
 
-/// Acquire `~/.agx/summaries.lock` with stale-lock recovery (>30s), load `summaries.json`,
-/// run `f(&mut store)`, atomically write via `.json.tmp` + `rename`, and release lock on drop.
+/// Acquire `~/.agx/summaries.lock` with stale-lock recovery (>30s), load `summaries.json`
+/// (failing fast on corruption instead of wiping), run `f(&mut store)`, atomically write via
+/// unique `0600` temp file + `sync_all` + `rename`, and release lock on drop.
 pub fn update_store<F>(f: F) -> Result<()>
 where
     F: FnOnce(&mut SummaryStore),
@@ -120,7 +155,20 @@ where
                     .map(|age| age > stale_after)
                     .unwrap_or(false);
                 if is_stale {
-                    let _ = fs::remove_file(&lock_path);
+                    // Atomically claim the stale lock via rename so racing processes
+                    // cannot unlink a fresh lock acquired by another writer.
+                    let nanos = SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let stale_claim = lock_path.with_extension(format!(
+                        "lock.stale.{}.{}",
+                        std::process::id(),
+                        nanos
+                    ));
+                    if fs::rename(&lock_path, &stale_claim).is_ok() {
+                        let _ = fs::remove_file(&stale_claim);
+                    }
                     continue;
                 }
                 if started.elapsed() >= wait_timeout {
@@ -136,7 +184,7 @@ where
         }
     };
 
-    let mut store = load_store();
+    let mut store = load_store_checked()?;
     f(&mut store);
     save_store(&store)
 }

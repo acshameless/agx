@@ -1,15 +1,15 @@
 use crate::adapters::{heuristic_summary, parse_messages_for_session};
 use crate::config::{load_config, s3_cache_dir, sanitize_host_id, sync_repo_dir, AgxConfig};
 use crate::crypto::{
-    decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json, resolve_passphrase, session_aad,
-    EncryptedEnvelope,
+    decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json, resolve_passphrase,
+    session_messages_aad, session_meta_aad, EncryptedEnvelope,
 };
 use crate::env_diff::collect_env_fingerprint;
 use crate::model::{
     CanonicalMessage, CanonicalMessagesEnvelope, EnvFingerprint, Lineage, NormalizedMessage,
     Session, SyncState, CANONICAL_SCHEMA_VERSION,
 };
-use crate::redact::{sanitize_session_content, RedactionStats};
+use crate::redact::{redact_text, sanitize_session_content, RedactionStats};
 use crate::s3::S3Client;
 use crate::store::{load_store, store_key, update_store, SummaryStore};
 use anyhow::{anyhow, Context, Result};
@@ -347,26 +347,58 @@ Managed automatically by **agx**.\n\n\
     Ok(())
 }
 
-fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
-    if cfg.repo.trim().is_empty() {
+fn validate_git_repo_url(raw: &str) -> Result<&str> {
+    let url = raw.trim();
+    if url.is_empty() {
         return Err(anyhow!(
             "Git sync repository not configured. Run: agx config --repo <git-url> (or use --local-dir <path>)"
         ));
     }
+    if url.starts_with('-') || url.chars().any(|c| c.is_control() || c == '\n' || c == '\r') {
+        return Err(anyhow!("Invalid Git repository URL: `{url}`"));
+    }
+    Ok(url)
+}
+
+fn validate_git_branch_name(raw: &str) -> Result<&str> {
+    let branch = raw.trim();
+    let branch = if branch.is_empty() { "main" } else { branch };
+    if branch.starts_with('-')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with(".lock")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+    {
+        return Err(anyhow!("Invalid Git branch name: `{branch}`"));
+    }
+    Ok(branch)
+}
+
+fn is_allowed_messages_file(name: &str) -> bool {
+    matches!(
+        name,
+        "messages.json" | "messages.jsonl" | "messages.canonical.json" | "messages.agxenc"
+    )
+}
+
+fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
+    let repo_url = validate_git_repo_url(&cfg.repo)?;
     let repo_dir = sync_repo_dir();
     if let Some(parent) = repo_dir.parent() {
         fs::create_dir_all(parent)?;
     }
-    let default_branch = if cfg.default_branch.trim().is_empty() {
-        "main"
-    } else {
-        cfg.default_branch.trim()
-    };
+    let default_branch = validate_git_branch_name(&cfg.default_branch)?;
 
     if !repo_dir.join(".git").exists() {
         let clone_out = Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .args(["clone", cfg.repo.trim(), &repo_dir.to_string_lossy()])
+            .args(["clone", "--", repo_url, &repo_dir.to_string_lossy()])
             .output();
         match clone_out {
             Ok(out) if out.status.success() => {}
@@ -374,11 +406,11 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
                 fs::create_dir_all(&repo_dir)?;
                 run_git(&repo_dir, &["init", "-b", default_branch])?;
                 let _ = run_git(&repo_dir, &["remote", "remove", "origin"]);
-                run_git(&repo_dir, &["remote", "add", "origin", cfg.repo.trim()])?;
+                run_git(&repo_dir, &["remote", "add", "--", "origin", repo_url])?;
             }
         }
     } else {
-        let _ = run_git(&repo_dir, &["remote", "set-url", "origin", cfg.repo.trim()]);
+        let _ = run_git(&repo_dir, &["remote", "set-url", "--", "origin", repo_url]);
     }
 
     let host_id = sanitize_host_id(&cfg.host_name);
@@ -401,11 +433,7 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
 fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
     let host_id = sanitize_host_id(&cfg.host_name);
     let host_branch = format!("host/{host_id}");
-    let default_branch = if cfg.default_branch.trim().is_empty() {
-        "main"
-    } else {
-        cfg.default_branch.trim()
-    };
+    let default_branch = validate_git_branch_name(&cfg.default_branch)?;
 
     let _ = run_git(repo_dir, &["fetch", "origin"]);
 
@@ -563,14 +591,57 @@ fn stage_shared_sessions(
                 (raw_str, is_jl, fname, None)
             };
 
-        // Step 2: Pre-Push secret redaction ALWAYS runs BEFORE encryption
-        let (sanitized, stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
+        // Step 2: Pre-Push secret redaction ALWAYS runs BEFORE encryption (payload + metadata)
+        let (sanitized, mut stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
         if !stats.blocked.is_empty() {
             report
                 .blocked
                 .push(format!("{}:{} — {}", s.agent, s.id, stats.blocked));
             continue;
         }
+
+        let raw_title_out = if cfg.redact_secrets {
+            redact_text(&s.raw_title, &mut stats)
+        } else {
+            s.raw_title.clone()
+        };
+        let summary_raw = if !s.summary.is_empty() {
+            s.summary.clone()
+        } else if let Some(c) = cached.filter(|c| !c.summary.is_empty()) {
+            c.summary.clone()
+        } else {
+            let msgs = parsed_msgs_opt.unwrap_or_else(|| parse_messages_for_session(s));
+            heuristic_summary(s, &msgs)
+        };
+        let summary_text = if cfg.redact_secrets {
+            redact_text(&summary_raw, &mut stats)
+        } else {
+            summary_raw
+        };
+        let decisions: Vec<String> = cached
+            .map(|c| c.decisions.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                if cfg.redact_secrets {
+                    redact_text(&d, &mut stats)
+                } else {
+                    d
+                }
+            })
+            .collect();
+        let lessons: Vec<String> = cached
+            .map(|c| c.lessons.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| {
+                if cfg.redact_secrets {
+                    redact_text(&l, &mut stats)
+                } else {
+                    l
+                }
+            })
+            .collect();
 
         report.redacted_total += stats.redacted;
         report.omitted_blobs += stats.omitted_blobs;
@@ -589,27 +660,18 @@ fn stage_shared_sessions(
             .env_fingerprint
             .clone()
             .unwrap_or_else(|| collect_env_fingerprint(host_id, &s.agent, &s.cwd));
-        let summary_text = if !s.summary.is_empty() {
-            s.summary.clone()
-        } else if let Some(c) = cached.filter(|c| !c.summary.is_empty()) {
-            c.summary.clone()
-        } else {
-            let msgs = parsed_msgs_opt.unwrap_or_else(|| parse_messages_for_session(s));
-            heuristic_summary(s, &msgs)
-        };
-        let decisions = cached.map(|c| c.decisions.clone()).unwrap_or_default();
-        let lessons = cached.map(|c| c.lessons.clone()).unwrap_or_default();
 
         // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext
         let meta = if let Some(passphrase) = e2ee_passphrase.as_deref() {
-            let aad = session_aad(host_id, &s.agent, &s.id);
-            let payload_env = encrypt_bytes(sanitized.as_bytes(), passphrase, &aad)?;
+            let msg_aad = session_messages_aad(host_id, &s.agent, &s.id);
+            let meta_aad = session_meta_aad(host_id, &s.agent, &s.id);
+            let payload_env = encrypt_bytes(sanitized.as_bytes(), passphrase, &msg_aad)?;
             let enc_json = serde_json::to_string_pretty(&payload_env)? + "\n";
             atomic_write(&target_dir.join("messages.agxenc"), &enc_json)?;
             cleanup_stale_message_files(&target_dir, "messages.agxenc");
 
             let meta_payload = EncryptedMetaPayload {
-                raw_title: s.raw_title.clone(),
+                raw_title: raw_title_out,
                 summary: summary_text,
                 tags: s.tags.clone(),
                 cwd: s.cwd.clone(),
@@ -622,7 +684,7 @@ fn stage_shared_sessions(
                 lessons,
                 turn_range,
             };
-            let encrypted_meta = encrypt_json(&meta_payload, passphrase, &aad)?;
+            let encrypted_meta = encrypt_json(&meta_payload, passphrase, &meta_aad)?;
 
             SharedSessionMeta {
                 schema_version: 1,
@@ -657,7 +719,7 @@ fn stage_shared_sessions(
                 id: s.id.clone(),
                 agent: s.agent.clone(),
                 host: host_id.to_string(),
-                raw_title: s.raw_title.clone(),
+                raw_title: raw_title_out,
                 summary: summary_text,
                 tags: s.tags.clone(),
                 cwd: s.cwd.clone(),
@@ -780,7 +842,8 @@ pub fn decrypt_session_payload(session: &Session, key_override: Option<&str>) ->
         .with_context(|| format!("Invalid encrypted envelope in {}", path.display()))?;
     let cfg = load_config();
     let passphrase = resolve_passphrase(&cfg.e2ee, key_override)?;
-    decrypt_bytes(&env, &passphrase)
+    let expected_aad = session_messages_aad(&session.host, &session.agent, &session.id);
+    decrypt_bytes(&env, &passphrase, &expected_aad)
 }
 
 /// Pull latest shared sessions from the configured backend (`local`, `s3`, or `git`).
@@ -792,11 +855,7 @@ pub fn sync_pull(cfg: &AgxConfig) -> Result<String> {
         return sync_pull_s3(cfg);
     }
     let repo_dir = ensure_sync_repo(cfg)?;
-    let default_branch = if cfg.default_branch.trim().is_empty() {
-        "main"
-    } else {
-        cfg.default_branch.trim()
-    };
+    let default_branch = validate_git_branch_name(&cfg.default_branch)?;
     let _ = run_git(&repo_dir, &["fetch", "--all", "--prune"]);
     let remote_main = format!("origin/{default_branch}");
     if run_git(
@@ -853,6 +912,9 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         let Some(after_hosts) = rel.strip_prefix("hosts/") else {
             continue;
         };
+        if after_hosts.contains('\\') || after_hosts.contains('\0') {
+            continue;
+        }
         let parts: Vec<&str> = after_hosts.split('/').collect();
         if parts.is_empty() || parts[0].is_empty() {
             continue;
@@ -860,7 +922,7 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         if sanitize_host_id(parts[0]) == cur_host {
             continue;
         }
-        if parts.iter().any(|p| *p == ".." || p.is_empty()) {
+        if parts.iter().any(|p| *p == ".." || *p == "." || p.is_empty()) {
             continue;
         }
         remote_keys_set.insert(rel.to_string());
@@ -937,6 +999,7 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
     }
 
     // Upload every staged shared session file (`meta.json`, `messages.*`)
+    let mut uploaded_keys: BTreeSet<String> = BTreeSet::new();
     for slug in &staged.allowed_slugs {
         let local_slug_dir = sessions_dir.join(slug);
         if let Ok(entries) = fs::read_dir(&local_slug_dir) {
@@ -946,6 +1009,9 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
                     continue;
                 }
                 let fname = entry.file_name().to_string_lossy().to_string();
+                if fname != "meta.json" && !is_allowed_messages_file(&fname) {
+                    continue;
+                }
                 let rel_key = format!("hosts/{host_id}/sessions/{slug}/{fname}");
                 let full_key = client.full_key(&rel_key);
                 let ct = if fname.ends_with(".jsonl") {
@@ -955,21 +1021,28 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
                 };
                 let data = fs::read(&p)?;
                 client.put_object(&full_key, &data, ct)?;
+                uploaded_keys.insert(full_key);
             }
         }
     }
 
-    // Delete any previously uploaded S3 objects under hosts/<host_id>/sessions/ that were unshared
+    // Delete any previously uploaded S3 objects under hosts/<host_id>/sessions/ that are no longer
+    // part of the current upload set (both unshared slugs AND stale plaintext files replaced by E2EE/trimming).
     let existing_keys = client.list_objects(&format!("hosts/{host_id}/sessions/"))?;
     let mut removed_slugs: BTreeSet<String> = BTreeSet::new();
     let prefix_rel = format!("hosts/{host_id}/sessions/");
     for full_key in existing_keys {
+        if uploaded_keys.contains(&full_key) {
+            continue;
+        }
         if let Some(rel) = client.strip_prefix(&full_key) {
             if let Some(rest) = rel.strip_prefix(&prefix_rel) {
                 if let Some(slug) = rest.split('/').next() {
-                    if !slug.is_empty() && !staged.allowed_slugs.contains(slug) {
+                    if !slug.is_empty() {
                         client.delete_object(&full_key)?;
-                        removed_slugs.insert(slug.to_string());
+                        if !staged.allowed_slugs.contains(slug) {
+                            removed_slugs.insert(slug.to_string());
+                        }
                     }
                 }
             }
@@ -1081,11 +1154,7 @@ fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Resu
 fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
     let repo_dir = ensure_sync_repo(cfg)?;
     let host_id = sanitize_host_id(&cfg.host_name);
-    let default_branch = if cfg.default_branch.trim().is_empty() {
-        "main"
-    } else {
-        cfg.default_branch.trim()
-    };
+    let default_branch = validate_git_branch_name(&cfg.default_branch)?;
     let host_branch = ensure_host_branch(&repo_dir, cfg)?;
 
     let host_dir = repo_dir.join("hosts").join(&host_id);
@@ -1263,9 +1332,18 @@ pub fn load_remote_shared_sessions_from(
             let Ok(meta) = serde_json::from_str::<SharedSessionMeta>(&raw_meta) else {
                 continue;
             };
-            let msg_path = s_dir.join(&meta.messages_file);
-            let msg_path_opt = if !meta.messages_file.is_empty() && msg_path.is_file() {
-                Some(msg_path)
+            let msg_path_opt = if is_allowed_messages_file(&meta.messages_file) {
+                let candidate = s_dir.join(&meta.messages_file);
+                if candidate.is_file() {
+                    match (fs::canonicalize(&s_dir), fs::canonicalize(&candidate)) {
+                        (Ok(dir_canon), Ok(file_canon)) if file_canon.starts_with(&dir_canon) => {
+                            Some(candidate)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1274,8 +1352,13 @@ pub fn load_remote_shared_sessions_from(
                 let pass_opt = cached_passphrase
                     .get_or_insert_with(|| resolve_passphrase(&cfg.e2ee, None).ok())
                     .as_deref();
+                let expected_meta_aad = session_meta_aad(&meta.host, &meta.agent, &meta.id);
                 let decrypted_payload = match (pass_opt, meta.encrypted_meta.as_ref()) {
-                    (Some(pass), Some(env)) => decrypt_json::<EncryptedMetaPayload>(env, pass).ok(),
+                    (Some(pass), Some(env))
+                        if sanitize_host_id(&meta.host) == sanitize_host_id(&host_name) =>
+                    {
+                        decrypt_json::<EncryptedMetaPayload>(env, pass, &expected_meta_aad).ok()
+                    }
                     _ => None,
                 };
 

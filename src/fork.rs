@@ -305,7 +305,7 @@ fn write_fork_handoff_pack(
     let diff = compute_env_diff(&meta.env_fingerprint, &dst_fp, &meta.used_tools);
     let hook_result = run_pre_handoff_hook(&sess, &eff_agent, &eff_cwd, &diff);
 
-    let out_dir = handoffs_dir().join(format!("fork__{}", meta.branch_id));
+    let out_dir = handoffs_dir().join(crate::handoff::safe_handoff_dir_slug("fork", &meta.branch_id));
     fs::create_dir_all(&out_dir)?;
     let transcript_md_path = out_dir.join("transcript.md");
     let handoff_md_path = out_dir.join("handoff.md");

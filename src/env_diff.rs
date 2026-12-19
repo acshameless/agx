@@ -340,7 +340,7 @@ fn collect_git_info(cwd: &str) -> GitInfo {
     if cwd.is_empty() || !Path::new(cwd).exists() {
         return info;
     }
-    let git_out = |args: &[&str]| -> Option<String> {
+    let git_out_raw = |args: &[&str]| -> Option<String> {
         Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(args)
@@ -348,7 +348,10 @@ fn collect_git_info(cwd: &str) -> GitInfo {
             .output()
             .ok()
             .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let git_out = |args: &[&str]| -> Option<String> {
+        git_out_raw(args).map(|s| s.trim().to_string())
     };
     if let Some(top) = git_out(&["rev-parse", "--show-toplevel"]) {
         if let (Ok(top_p), Ok(cur_p)) = (Path::new(&top).canonicalize(), Path::new(cwd).canonicalize()) {
@@ -366,10 +369,23 @@ fn collect_git_info(cwd: &str) -> GitInfo {
         if let Some(sha) = git_out(&["rev-parse", "--short=12", "HEAD"]) {
             info.commit = sha;
         }
-        if let Some(st) = git_out(&["status", "--porcelain"]) {
+        if let Some(st) = git_out_raw(&["status", "--porcelain"]) {
             let files: Vec<String> = st
                 .lines()
-                .filter_map(|l| if l.len() > 3 { Some(l[3..].trim().to_string()) } else { None })
+                .filter_map(|l| {
+                    // Porcelain v1 lines are `XY <path>` (2 ASCII status chars + space).
+                    // Use char-safe slicing so non-ASCII filenames never panic.
+                    let mut chars = l.chars();
+                    let _x = chars.next()?;
+                    let _y = chars.next()?;
+                    let _sp = chars.next()?;
+                    let rest = chars.as_str().trim();
+                    if rest.is_empty() {
+                        None
+                    } else {
+                        Some(rest.to_string())
+                    }
+                })
                 .take(15)
                 .collect();
             info.dirty = !files.is_empty();
