@@ -1,4 +1,6 @@
 /target
+/dist
+/.wrangler
 **/*.rs.bk
 .DS_Store
 *.log

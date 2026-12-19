@@ -151,9 +151,15 @@ impl SearchIndex {
              CREATE TABLE IF NOT EXISTS session_vectors (
                  session_key TEXT PRIMARY KEY,
                  dim INTEGER NOT NULL,
-                 vec BLOB NOT NULL
+                 vec BLOB NOT NULL,
+                 embed_key TEXT NOT NULL DEFAULT ''
              );",
         )?;
+        // Safe migration for pre-existing databases lacking embed_key
+        let _ = conn.execute(
+            "ALTER TABLE session_vectors ADD COLUMN embed_key TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         Ok(Self { conn })
     }
 
@@ -173,34 +179,62 @@ impl SearchIndex {
 
     pub fn upsert_doc(&self, doc: &IndexableDoc) -> Result<()> {
         let content_hash = compute_doc_hash(doc);
+        let embed_cfg = load_config().embedding;
+        let combined = combined_doc_text(doc);
+        let (vec, actual_embed_key) = embed_text_with_key(&embed_cfg, &combined);
         let tx = self.conn.unchecked_transaction()?;
-        upsert_doc_in_tx(&tx, doc, &content_hash)?;
+        upsert_doc_in_tx(&tx, doc, &content_hash, &vec, &actual_embed_key)?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn sync_docs(&self, docs: &[IndexableDoc], force: bool) -> Result<usize> {
-        let mut existing_hashes: HashMap<String, String> = HashMap::new();
+        let embed_cfg = load_config().embedding;
+        let desired_embed_key = desired_embedding_key(&embed_cfg);
+        let mut existing: HashMap<String, (String, String)> = HashMap::new();
         if !force {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT session_key, content_hash FROM sessions_meta")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut stmt = self.conn.prepare(
+                "SELECT m.session_key, m.content_hash, COALESCE(v.embed_key, '') \
+                 FROM sessions_meta m LEFT JOIN session_vectors v ON v.session_key = m.session_key",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
             for row in rows {
-                let (k, h) = row?;
-                existing_hashes.insert(k, h);
+                let (k, h, ek) = row?;
+                existing.insert(k, (h, ek));
             }
         }
 
-        let tx = self.conn.unchecked_transaction()?;
-        let mut updated = 0usize;
+        // Compute embeddings OUTSIDE the SQLite write transaction so HTTP latency
+        // never holds a SQLite write lock against concurrent hooks/MCP calls.
+        let mut pending: Vec<(&IndexableDoc, String, Vec<f32>, String)> = Vec::new();
         for doc in docs {
             let hash = compute_doc_hash(doc);
-            if !force && existing_hashes.get(&doc.session_key) == Some(&hash) {
-                continue;
+            if !force {
+                if let Some((prev_h, prev_ek)) = existing.get(&doc.session_key) {
+                    if *prev_h == hash && *prev_ek == desired_embed_key {
+                        continue;
+                    }
+                }
             }
-            upsert_doc_in_tx(&tx, doc, &hash)?;
-            updated += 1;
+            let combined = combined_doc_text(doc);
+            let (vec, actual_ek) = embed_text_with_key(&embed_cfg, &combined);
+            pending.push((doc, hash, vec, actual_ek));
+        }
+
+        if pending.is_empty() {
+            return Ok(0);
+        }
+
+        let tx = self.conn.unchecked_transaction()?;
+        let updated = pending.len();
+        for (doc, hash, vec, actual_ek) in pending {
+            upsert_doc_in_tx(&tx, doc, &hash, &vec, &actual_ek)?;
         }
         tx.commit()?;
         Ok(updated)
@@ -378,7 +412,63 @@ impl SearchIndex {
     }
 }
 
-fn upsert_doc_in_tx(tx: &Connection, doc: &IndexableDoc, content_hash: &str) -> Result<()> {
+fn combined_doc_text(doc: &IndexableDoc) -> String {
+    let tags_text = doc.tags.join(" ");
+    let decisions_text = doc.decisions.join("\n");
+    let lessons_text = doc.lessons.join("\n");
+    let transcript_text = doc
+        .messages
+        .iter()
+        .map(|m| {
+            if m.tools.is_empty() {
+                format!("{}: {}", m.role, m.text)
+            } else {
+                format!("{} [{}]: {}", m.role, m.tools.join(" "), m.text)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        doc.title, doc.summary, tags_text, decisions_text, lessons_text, transcript_text
+    )
+}
+
+fn desired_embedding_key(cfg: &EmbeddingConfig) -> String {
+    let mode = cfg.mode.trim().to_ascii_lowercase();
+    if mode == "ollama" || mode == "openai" {
+        let model = if !cfg.model.trim().is_empty() {
+            cfg.model.trim().to_string()
+        } else if mode == "ollama" {
+            "nomic-embed-text".to_string()
+        } else {
+            "text-embedding-3-small".to_string()
+        };
+        format!("{mode}:{model}")
+    } else {
+        "offline:hash-256".to_string()
+    }
+}
+
+fn embed_text_with_key(cfg: &EmbeddingConfig, text: &str) -> (Vec<f32>, String) {
+    let mode = cfg.mode.trim().to_ascii_lowercase();
+    if mode == "ollama" || mode == "openai" {
+        if let Ok(v) = embed_via_http(cfg, &mode, text) {
+            if !v.is_empty() {
+                return (v, desired_embedding_key(cfg));
+            }
+        }
+    }
+    (embed_text(text), "offline:hash-256".to_string())
+}
+
+fn upsert_doc_in_tx(
+    tx: &Connection,
+    doc: &IndexableDoc,
+    content_hash: &str,
+    vec: &[f32],
+    embed_key: &str,
+) -> Result<()> {
     let old_rowid: Option<i64> = tx
         .query_row(
             "SELECT rowid FROM sessions_meta WHERE session_key = ?1",
@@ -451,17 +541,11 @@ fn upsert_doc_in_tx(tx: &Connection, doc: &IndexableDoc, content_hash: &str) -> 
         ],
     )?;
 
-    let combined_text = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
-        doc.title, doc.summary, tags_text, decisions_text, lessons_text, transcript_text
-    );
-    let embed_cfg = load_config().embedding;
-    let vec = embed_text_with_config(&embed_cfg, &combined_text);
     let dim = vec.len() as i64;
-    let blob = encode_f32_blob(&vec);
+    let blob = encode_f32_blob(vec);
     tx.execute(
-        "INSERT OR REPLACE INTO session_vectors (session_key, dim, vec) VALUES (?1, ?2, ?3)",
-        params![&doc.session_key, dim, blob],
+        "INSERT OR REPLACE INTO session_vectors (session_key, dim, vec, embed_key) VALUES (?1, ?2, ?3, ?4)",
+        params![&doc.session_key, dim, blob, embed_key],
     )?;
 
     Ok(())
@@ -555,7 +639,11 @@ fn embed_via_http(cfg: &EmbeddingConfig, mode: &str, text: &str) -> Result<Vec<f
     let mut vec: Vec<f32> = arr
         .iter()
         .filter_map(|x| x.as_f64().map(|f| f as f32))
+        .filter(|f| f.is_finite())
         .collect();
+    if vec.len() != arr.len() || vec.is_empty() {
+        return Err(anyhow!("invalid non-finite or empty embedding vector from HTTP endpoint"));
+    }
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 1e-8 {
         for x in &mut vec {

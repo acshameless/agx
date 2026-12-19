@@ -188,11 +188,18 @@ pub fn distill_and_save(
     msgs: &[NormalizedMessage],
     host_id: &str,
 ) -> Result<DistillationOutput> {
-    let out = distill_session(cfg, session, msgs);
+    let mode_low = cfg.distiller.mode.trim().to_ascii_lowercase();
+    let (out, used_llm) = if mode_low == "http" || mode_low == "ollama" || mode_low == "openai" {
+        match distill_with_http(cfg, session, msgs) {
+            Ok(llm_out) => (llm_out, true),
+            Err(_) => (distill_session_offline(session, msgs), false),
+        }
+    } else {
+        (distill_session_offline(session, msgs), false)
+    };
     let key = store_key(host_id, &session.agent, &session.id, session.is_remote);
     let now = Utc::now().to_rfc3339();
-    let mode_low = cfg.distiller.mode.trim().to_ascii_lowercase();
-    let mode_source = if mode_low == "http" || mode_low == "ollama" || mode_low == "openai" {
+    let mode_source = if used_llm {
         "llm".to_string()
     } else {
         "heuristic".to_string()
@@ -326,8 +333,15 @@ fn distill_with_http(
         .post(endpoint)
         .set("Content-Type", "application/json");
 
-    if !cfg.distiller.api_key_env.trim().is_empty() {
-        if let Ok(key) = std::env::var(cfg.distiller.api_key_env.trim()) {
+    let key_env = if !cfg.distiller.api_key_env.trim().is_empty() {
+        Some(cfg.distiller.api_key_env.trim())
+    } else if mode == "openai" {
+        Some("OPENAI_API_KEY")
+    } else {
+        None
+    };
+    if let Some(env_name) = key_env {
+        if let Ok(key) = std::env::var(env_name) {
             if !key.trim().is_empty() {
                 req = req.set("Authorization", &format!("Bearer {}", key.trim()));
             }

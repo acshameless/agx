@@ -94,7 +94,7 @@ const COPY = {
           "一键生成带分支谱系的交接包，清楚追溯源上下文"
         ],
         label: "Fork & Diff",
-        code: `# 从第 8 轮分叉出两条并行探索分支\nagx fork cc-auth-fix@8 --name try-jwt --to codex\nagx fork cc-auth-fix@8 --name try-session --to claude-code\n\n# 对比两条分支的推理决策与文件差异\nagx diff try-jwt try-session`
+        code: `# 从第 8 轮分叉出两条并行探索分支\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex\nagx fork cc-auth-fix --from-turn 8 --name try-session --to claude-code\n\n# 对比两条分支的推理决策与文件差异\nagx diff try-jwt try-session`
       },
       distill: {
         title: "零网络离线混合检索，将排障经验沉淀为 SKILL.md",
@@ -105,7 +105,7 @@ const COPY = {
           "一键导出结构化 SKILL.md 或团队故障排查手册"
         ],
         label: "Hybrid Search & Distill",
-        code: `# 离线混合检索历史工程经验\nagx search "postgres deadlock retry" --limit 5\n\n# 将多条排障记录蒸馏为可复用 Skill\nagx distill cc-pg-01 cx-pg-04 --format skill -o ./pg-deadlock/SKILL.md`
+        code: `# 离线混合检索历史工程经验\nagx search "postgres deadlock retry" --limit 5\n\n# 将多条排障记录蒸馏为可复用 Skill\nagx distill --sessions cc-pg-01,cx-pg-04 --format skill --output ./pg-deadlock/SKILL.md`
       }
     }
   },
@@ -204,7 +204,7 @@ const COPY = {
           "Preserves lineage back to the root context and source host"
         ],
         label: "Fork & Diff",
-        code: `# Fork from turn 8 into two parallel exploration branches\nagx fork cc-auth-fix@8 --name try-jwt --to codex\nagx fork cc-auth-fix@8 --name try-session --to claude-code\n\n# Compare decisions and file changes across branches\nagx diff try-jwt try-session`
+        code: `# Fork from turn 8 into two parallel exploration branches\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex\nagx fork cc-auth-fix --from-turn 8 --name try-session --to claude-code\n\n# Compare decisions and file changes across branches\nagx diff try-jwt try-session`
       },
       distill: {
         title: "Offline hybrid search and multi-context Skill distillation",
@@ -215,7 +215,7 @@ const COPY = {
           "Exports structured SKILL.md or team runbooks from multiple sources"
         ],
         label: "Hybrid Search & Distill",
-        code: `# Search local and synced context completely offline\nagx search "postgres deadlock retry" --limit 5\n\n# Distill multiple troubleshooting trails into a Skill\nagx distill cc-pg-01 cx-pg-04 --format skill -o ./pg-deadlock/SKILL.md`
+        code: `# Search local and synced context completely offline\nagx search "postgres deadlock retry" --limit 5\n\n# Distill multiple troubleshooting trails into a Skill\nagx distill --sessions cc-pg-01,cx-pg-04 --format skill --output ./pg-deadlock/SKILL.md`
       }
     }
   }
@@ -381,7 +381,7 @@ function renderWorkbench() {
   } else {
     crumb.textContent = "<fork-diff>";
     screen.innerHTML = `
-      <div><span class="c-cyan">$</span> agx fork cc-auth-fix@8 --name try-jwt --to codex</div>
+      <div><span class="c-cyan">$</span> agx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex</div>
       <div class="c-emerald">Created branch try-jwt under ~/.agx/forks/ (native ~/.claude untouched)</div>
       <div style="margin-top:0.65rem"><span class="c-cyan">$</span> agx diff try-jwt try-session</div>
       <div class="wb-preview">
@@ -524,29 +524,7 @@ window.addEventListener(
   { passive: true }
 );
 
-// Subtle progressive scroll reveal
-if ("IntersectionObserver" in window && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  const obs = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.remove("is-pending");
-          obs.unobserve(entry.target);
-        }
-      });
-    },
-    { threshold: 0.12 }
-  );
-  document.querySelectorAll(".reveal").forEach((el) => {
-    const rect = el.getBoundingClientRect();
-    if (rect.top > window.innerHeight * 0.92) {
-      el.classList.add("is-pending");
-      obs.observe(el);
-    }
-  });
-}
-
-// Subtle 2.5D pointer + scroll parallax (honors prefers-reduced-motion)
+// Subtle 2.5D pointer + scroll parallax (on-demand rAF, stops when settled)
 if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   const heroBg = document.getElementById("heroBackdrop");
   const prismImg = document.getElementById("prismImg");
@@ -554,19 +532,29 @@ if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   let targetY = 0;
   let curX = 0;
   let curY = 0;
+  let rafId = null;
+
+  const scheduleParallax = () => {
+    if (rafId === null) {
+      rafId = requestAnimationFrame(tickParallax);
+    }
+  };
 
   window.addEventListener(
     "pointermove",
     (e) => {
       targetX = (e.clientX / window.innerWidth - 0.5) * -14;
       targetY = (e.clientY / window.innerHeight - 0.5) * -10;
+      scheduleParallax();
     },
     { passive: true }
   );
+  window.addEventListener("scroll", scheduleParallax, { passive: true });
 
   const tickParallax = () => {
-    curX += (targetX - curX) * 0.08;
-    curY += (targetY - curY) * 0.08;
+    rafId = null;
+    curX += (targetX - curX) * 0.1;
+    curY += (targetY - curY) * 0.1;
     const scrollY = window.scrollY;
     if (heroBg) {
       const heroShift = Math.min(scrollY * 0.16, 110);
@@ -579,9 +567,11 @@ if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const shiftPct = -9 + clamped * 9;
       prismImg.style.transform = `translate3d(0, ${shiftPct.toFixed(2)}%, 0)`;
     }
-    requestAnimationFrame(tickParallax);
+    if (Math.abs(targetX - curX) > 0.05 || Math.abs(targetY - curY) > 0.05) {
+      rafId = requestAnimationFrame(tickParallax);
+    }
   };
-  requestAnimationFrame(tickParallax);
+  scheduleParallax();
 }
 
 bindCopy("wfCopyBtn", () => COPY[currentLang].caps[currentCap].code);

@@ -299,8 +299,13 @@ impl TuiApp {
         self.dirs = groups;
         if self.dirs.is_empty() {
             self.dir_state.select(None);
-        } else if self.dir_state.selected().is_none() {
-            self.dir_state.select(Some(0));
+        } else {
+            let clamped = self
+                .dir_state
+                .selected()
+                .map(|i| i.min(self.dirs.len() - 1))
+                .unwrap_or(0);
+            self.dir_state.select(Some(clamped));
         }
     }
 
@@ -448,6 +453,11 @@ impl TuiApp {
             self.search_overlay_query.clear();
             self.search_overlay_hits.clear();
             self.search_overlay_idx = 0;
+            if self.show_search_overlay {
+                if let Ok(idx) = SearchIndex::open_default() {
+                    let _ = sync_full_search_index(&idx, &self.host_id, true, false);
+                }
+            }
             return None;
         }
 
@@ -578,6 +588,9 @@ impl TuiApp {
                 self.search_overlay_query.clear();
                 self.search_overlay_hits.clear();
                 self.search_overlay_idx = 0;
+                if let Ok(idx) = SearchIndex::open_default() {
+                    let _ = sync_full_search_index(&idx, &self.host_id, true, false);
+                }
             }
             "handoff" => self.open_handoff_view(),
             "describe" => {
@@ -588,6 +601,14 @@ impl TuiApp {
                     if let Some(meta) = store.get(&k) {
                         self.describe_decisions = meta.decisions.clone();
                         self.describe_lessons = meta.lessons.clone();
+                    } else if s.status == "fork" {
+                        if let Ok(bm) = resolve_branch(&s.id) {
+                            self.describe_decisions = bm.decisions;
+                            self.describe_lessons = bm.lessons;
+                        } else {
+                            self.describe_decisions.clear();
+                            self.describe_lessons.clear();
+                        }
                     } else {
                         self.describe_decisions.clear();
                         self.describe_lessons.clear();
@@ -623,9 +644,8 @@ impl TuiApp {
             return;
         }
         if let Ok(idx) = SearchIndex::open_default() {
-            let _ = sync_full_search_index(&idx, &self.host_id, true, false);
             let filter = SearchFilter::default();
-            if let Ok(hits) = idx.search(&q, SearchMode::Hybrid, &filter, 12) {
+            if let Ok(hits) = idx.search(&q, SearchMode::Hybrid, &filter, 10) {
                 self.search_overlay_hits = hits
                     .into_iter()
                     .map(|h| {
@@ -690,6 +710,10 @@ impl TuiApp {
                 if let Some(hit) = self.search_overlay_hits.get(self.search_overlay_idx).cloned() {
                     self.show_search_overlay = false;
                     self.view = ViewMode::Sessions;
+                    self.filter_text.clear();
+                    self.cwd_filter = None;
+                    self.scope_filter = ScopeFilter::All;
+                    self.agent_filter_idx = 0;
                     self.search_filter_ids = None;
                     self.apply_filters();
                     if let Some(pos) = self.filtered_indices.iter().position(|&idx| {
@@ -2365,10 +2389,10 @@ fn agent_color(agent: &str) -> Color {
 }
 
 fn compact_time(rfc3339: &str) -> String {
-    if rfc3339.len() >= 16 {
+    if rfc3339.is_ascii() && rfc3339.len() >= 16 {
         format!("{} {}", &rfc3339[5..10], &rfc3339[11..16])
     } else {
-        rfc3339.to_string()
+        rfc3339.chars().take(16).collect()
     }
 }
 
@@ -2391,6 +2415,22 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(v[1])[1]
 }
 
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn restore() {
+        let _ = disable_raw_mode();
+        let mut stdout = io::stdout();
+        let _ = execute!(stdout, LeaveAlternateScreen, crossterm::cursor::Show);
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        Self::restore();
+    }
+}
+
 /// Run the interactive alternate-screen TUI loop, returning cleanly on Quit or handing off to a child CLI.
 pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()> {
     let cfg = load_config();
@@ -2398,7 +2438,14 @@ pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()
     let sessions = discover_all_sessions(&host_id, false, true);
     let mut app = TuiApp::new(cfg, sessions, initial_filter, initial_cwd);
 
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        TerminalGuard::restore();
+        prev_hook(info);
+    }));
+
     enable_raw_mode()?;
+    let _term_guard = TerminalGuard;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
@@ -2415,9 +2462,8 @@ pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()
         }
     };
 
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
+    drop(terminal);
+    drop(_term_guard);
 
     if let Some(action) = pending_action {
         match action {

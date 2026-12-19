@@ -25,12 +25,21 @@ pub fn generate_pr_attachment(
     let all_msgs = parse_messages_for_session(session);
     let total_turns = all_msgs.len();
 
-    let (selected_msgs, range_label) = if let Some(spec) = turns_spec {
-        let (start, end) = parse_turn_range(spec)?;
-        let sliced = slice_messages_by_turn_range(&all_msgs, Some([start, end]));
-        (sliced, format!("turns {start}..{end} of {total_turns}"))
+    let (selected_msgs, start_turn, range_label) = if let Some(spec) = turns_spec {
+        let (start, raw_end) = parse_turn_range(spec)?;
+        let eff_end = if total_turns == 0 {
+            0
+        } else {
+            raw_end.min(total_turns)
+        };
+        let sliced = slice_messages_by_turn_range(&all_msgs, Some([start, eff_end]));
+        (
+            sliced,
+            start,
+            format!("turns {start}..{eff_end} of {total_turns}"),
+        )
     } else {
-        (all_msgs.clone(), format!("all {total_turns} turns"))
+        (all_msgs.clone(), 1usize, format!("all {total_turns} turns"))
     };
 
     let store = load_store();
@@ -71,6 +80,13 @@ pub fn generate_pr_attachment(
         .map(|l| redact_text(l, &mut stats))
         .collect();
 
+    let safe_cwd = redact_text(&shorten_path(&session.cwd), &mut stats);
+    let safe_touched: Vec<String> = session
+        .touched_files
+        .iter()
+        .map(|f| redact_text(f, &mut stats))
+        .collect();
+
     let mut md = String::new();
     md.push_str("## Reasoning Context (`agx`)\n\n");
     md.push_str(&format!(
@@ -79,7 +95,7 @@ pub fn generate_pr_attachment(
         session.agent,
         session.host,
         range_label,
-        shorten_path(&session.cwd)
+        safe_cwd
     ));
 
     md.push_str("### Summary\n\n");
@@ -103,10 +119,10 @@ pub fn generate_pr_attachment(
 
     if !session.touched_files.is_empty() || !session.used_tools.is_empty() {
         md.push_str("### Artifacts & Tools\n\n");
-        if !session.touched_files.is_empty() {
+        if !safe_touched.is_empty() {
             md.push_str(&format!(
                 "- **Touched Files**: `{}`\n",
-                session.touched_files.join("`, `")
+                safe_touched.join("`, `")
             ));
         }
         if !session.used_tools.is_empty() {
@@ -130,7 +146,7 @@ pub fn generate_pr_attachment(
             let ellipsis = if clean.chars().count() > 480 { "…" } else { "" };
             md.push_str(&format!(
                 "**Turn {} ({role})**: {}{ellipsis}\n\n",
-                idx + 1,
+                start_turn + idx,
                 excerpt.replace('\n', " ")
             ));
         }

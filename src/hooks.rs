@@ -64,11 +64,22 @@ struct WorkerLockInfo {
     started_at_ms: u64,
 }
 
-struct WorkerLockGuard(PathBuf);
+struct WorkerLockGuard {
+    path: PathBuf,
+    pid: u32,
+}
 
 impl Drop for WorkerLockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // Only remove the lock file if we still own it (PID matches)
+        let owned = fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<WorkerLockInfo>(&s).ok())
+            .map(|info| info.pid == self.pid)
+            .unwrap_or(false);
+        if owned {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -323,12 +334,17 @@ fn try_acquire_worker_lock(queue_dir: &Path) -> Result<Option<WorkerLockGuard>> 
             .open(&lock_path)
         {
             Ok(mut file) => {
+                let pid = std::process::id();
                 let info = WorkerLockInfo {
-                    pid: std::process::id(),
+                    pid,
                     started_at_ms: now_ms(),
                 };
                 let _ = writeln!(file, "{}", serde_json::to_string(&info)?);
-                return Ok(Some(WorkerLockGuard(lock_path)));
+                let _ = file.sync_all();
+                return Ok(Some(WorkerLockGuard {
+                    path: lock_path,
+                    pid,
+                }));
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 if attempt == 0 {
@@ -338,17 +354,25 @@ fn try_acquire_worker_lock(queue_dir: &Path) -> Result<Option<WorkerLockGuard>> 
                     {
                         Some(info) => {
                             let age_ms = now_ms().saturating_sub(info.started_at_ms);
-                            age_ms > WORKER_LOCK_STALE_MS || !is_pid_alive(info.pid)
+                            !is_pid_alive(info.pid) && age_ms > 2_000
                         }
                         None => fs::metadata(&lock_path)
                             .and_then(|m| m.modified())
                             .ok()
                             .and_then(|t| SystemTime::now().duration_since(t).ok())
                             .map(|d| d.as_millis() as u64 > WORKER_LOCK_STALE_MS)
-                            .unwrap_or(true),
+                            .unwrap_or(false),
                     };
                     if stale {
-                        let _ = fs::remove_file(&lock_path);
+                        // Atomic rename prevents racing workers from unlinking a freshly acquired lock
+                        let claim = queue_dir.join(format!(
+                            ".worker.lock.stale.{}.{}",
+                            std::process::id(),
+                            now_ms()
+                        ));
+                        if fs::rename(&lock_path, &claim).is_ok() {
+                            let _ = fs::remove_file(&claim);
+                        }
                         continue;
                     }
                 }
@@ -744,12 +768,17 @@ pub fn process_hook_event(cfg: &AgxConfig, event: &HookEvent) -> Result<HookProc
 
 fn drain_queue_once(cfg: &AgxConfig, queue_dir: &Path) -> Result<usize> {
     let mut processed = 0usize;
+    let mut attempted = std::collections::HashSet::new();
     loop {
-        let files = list_queued_json_files(queue_dir);
+        let files: Vec<PathBuf> = list_queued_json_files(queue_dir)
+            .into_iter()
+            .filter(|p| !attempted.contains(p))
+            .collect();
         if files.is_empty() {
             break;
         }
         for path in files {
+            attempted.insert(path.clone());
             let Ok(raw) = fs::read_to_string(&path) else {
                 move_to_deadletter(queue_dir, &path);
                 continue;
@@ -806,16 +835,16 @@ pub fn handle_hook_invocation(
     cwd_hint: Option<&str>,
 ) -> Result<HookIngestionResult> {
     let event = normalize_hook_payload(kind, action, raw_json, session_hint, cwd_hint)?;
-    let queued_path = enqueue_hook_event(&event)?;
 
     if sync {
+        // Process directly without enqueueing to hook-queue/ so a background worker
+        // cannot race and double-process the same event.
         let outcome = process_hook_event(cfg, &event)?;
-        let _ = fs::remove_file(&queued_path);
         return Ok(HookIngestionResult {
             event_id: event.id,
             agent: event.agent,
             event: event.event,
-            queued_path,
+            queued_path: hook_queue_dir(),
             worker_spawned: false,
             processed_sync: true,
             summary: outcome.summary,
@@ -824,6 +853,8 @@ pub fn handle_hook_invocation(
             auto_synced: outcome.auto_synced,
         });
     }
+
+    let queued_path = enqueue_hook_event(&event)?;
 
     let worker_spawned = spawn_detached_worker()?;
     Ok(HookIngestionResult {

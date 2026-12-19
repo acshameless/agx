@@ -4,13 +4,18 @@ use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fmt;
 use std::io::Read;
+use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
+const MAX_S3_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_S3_LIST_PAGES: usize = 1000;
 
 /// Lightweight, zero-SDK S3-compatible client using AWS Signature Version 4 (`AWS4-HMAC-SHA256`).
 /// Works seamlessly with AWS S3, Cloudflare R2, MinIO, Backblaze B2, Aliyun OSS, Tencent COS, etc.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct S3Client {
     pub endpoint: String, // e.g. "https://<account>.r2.cloudflarestorage.com" or "https://s3.us-east-1.amazonaws.com"
     pub bucket: String,
@@ -19,6 +24,23 @@ pub struct S3Client {
     pub access_key_id: String,
     pub secret_access_key: String,
     pub session_token: Option<String>,
+}
+
+impl fmt::Debug for S3Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3Client")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("prefix", &self.prefix)
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"[REDACTED]")
+            .field(
+                "session_token",
+                &self.session_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 impl S3Client {
@@ -30,15 +52,17 @@ impl S3Client {
             ));
         }
 
-        let region = if cfg.s3_region.trim().is_empty() {
+        let mut region = if cfg.s3_region.trim().is_empty() {
             "auto".to_string()
         } else {
             cfg.s3_region.trim().to_string()
         };
 
         let endpoint = if cfg.s3_endpoint.trim().is_empty() {
-            let aws_region = if region == "auto" { "us-east-1" } else { &region };
-            format!("https://s3.{aws_region}.amazonaws.com")
+            if region == "auto" {
+                region = "us-east-1".to_string();
+            }
+            format!("https://s3.{region}.amazonaws.com")
         } else {
             cfg.s3_endpoint.trim().trim_end_matches('/').to_string()
         };
@@ -161,7 +185,15 @@ impl S3Client {
             Utc::now(),
         );
 
-        let mut req = ureq::request(method, &url)
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(60))
+            .timeout_write(Duration::from_secs(60))
+            .redirects(0)
+            .build();
+
+        let mut req = agent
+            .request(method, &url)
             .set("Host", &host)
             .set("x-amz-date", &signed.amz_date)
             .set("x-amz-content-sha256", &signed.payload_hash)
@@ -183,7 +215,15 @@ impl S3Client {
             Ok(resp) => {
                 let status = resp.status();
                 let mut buf = Vec::new();
-                resp.into_reader().read_to_end(&mut buf)?;
+                resp.into_reader()
+                    .take(MAX_S3_RESPONSE_BYTES + 1)
+                    .read_to_end(&mut buf)?;
+                if buf.len() as u64 > MAX_S3_RESPONSE_BYTES {
+                    return Err(anyhow!(
+                        "S3 {method} {url} response exceeded max allowed size ({} bytes)",
+                        MAX_S3_RESPONSE_BYTES
+                    ));
+                }
                 Ok((status, buf))
             }
             Err(ureq::Error::Status(code, resp)) => {
@@ -220,7 +260,8 @@ impl S3Client {
             .context("token regex")?;
         let trunc_re = Regex::new(r"<IsTruncated>\s*true\s*</IsTruncated>").context("trunc regex")?;
 
-        loop {
+        let mut seen_tokens: HashSet<String> = HashSet::new();
+        for _page in 0..MAX_S3_LIST_PAGES {
             let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
             if !full_prefix.is_empty() {
                 query.push(("prefix", &full_prefix));
@@ -237,8 +278,11 @@ impl S3Client {
             }
             if trunc_re.is_match(&xml) {
                 if let Some(cap) = next_re.captures(&xml) {
-                    token = Some(xml_unescape(&cap[1]));
-                    continue;
+                    let next_tok = xml_unescape(&cap[1]);
+                    if !next_tok.is_empty() && seen_tokens.insert(next_tok.clone()) {
+                        token = Some(next_tok);
+                        continue;
+                    }
                 }
             }
             break;
@@ -394,9 +438,9 @@ pub fn build_canonical_query(query: &[(&str, &str)]) -> String {
 }
 
 fn xml_unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }

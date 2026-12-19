@@ -917,8 +917,8 @@ fn tool_read_transcript_range(
     let branch_opt = opt_string(args, "branch")?;
     let start_turn = opt_pos_usize(args, "start_turn")?.unwrap_or(1);
     let end_turn_opt = opt_pos_usize(args, "end_turn")?;
-    let redact = opt_bool(args, "redact", false)?;
-    let max_chars_opt = opt_pos_usize(args, "max_chars_per_turn")?;
+    let redact = opt_bool(args, "redact", true)?;
+    let max_chars_opt = Some(opt_pos_usize(args, "max_chars_per_turn")?.unwrap_or(8000).min(32000));
 
     if let Some(end_turn) = end_turn_opt {
         if end_turn < start_turn {
@@ -955,7 +955,8 @@ fn tool_read_transcript_range(
     let effective_end = if total_turns == 0 {
         0
     } else {
-        end_turn_opt.unwrap_or(total_turns).min(total_turns)
+        let max_end = start_turn.saturating_add(99); // Cap at 100 turns per MCP call
+        end_turn_opt.unwrap_or(total_turns).min(total_turns).min(max_end)
     };
 
     let slice = if total_turns == 0 {

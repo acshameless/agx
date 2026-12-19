@@ -1105,8 +1105,11 @@ fn main() -> Result<()> {
                     } else if let Some(a3) = arg3 {
                         Some(a3)
                     } else if !std::io::stdin().is_terminal() {
+                        const MAX_HOOK_STDIN_BYTES: u64 = 2 * 1024 * 1024;
                         let mut buf = String::new();
-                        std::io::stdin().read_to_string(&mut buf)?;
+                        std::io::stdin()
+                            .take(MAX_HOOK_STDIN_BYTES)
+                            .read_to_string(&mut buf)?;
                         if buf.trim().is_empty() {
                             None
                         } else {
