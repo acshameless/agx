@@ -136,16 +136,17 @@ impl AgentAdapter for ClaudeCodeAdapter {
 }
 
 fn peek_claude_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<String>) {
-    let Ok(raw) = fs::read_to_string(path) else {
+    let lines = super::read_first_lines(path, 200);
+    if lines.is_empty() {
         return (String::new(), String::new(), String::new(), Vec::new(), Vec::new());
-    };
+    }
     let mut cwd = String::new();
     let mut title = String::new();
     let mut model = String::new();
     let mut tools = BTreeSet::new();
     let mut files = BTreeSet::new();
 
-    for line in raw.lines().take(200) {
+    for line in &lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };

@@ -52,6 +52,22 @@ pub fn distill_session(
     distill_session_offline(session, msgs)
 }
 
+fn is_filler_line(line: &str) -> bool {
+    let l = line.trim();
+    if l.is_empty() || l.starts_with("```") || (l.starts_with('<') && l.ends_with('>')) {
+        return true;
+    }
+    let low = l.to_ascii_lowercase();
+    low.starts_with("let me ")
+        || low.starts_with("i'll ")
+        || low.starts_with("i will ")
+        || low.starts_with("sure,")
+        || low.starts_with("sure!")
+        || low.starts_with("of course")
+        || l.starts_with("好的")
+        || l.starts_with("让我")
+}
+
 /// Extract a redacted per-exchange summary list (one concise line per user↔assistant turn).
 pub fn extract_turn_summaries(msgs: &[NormalizedMessage]) -> Vec<String> {
     let mut out = Vec::new();
@@ -63,12 +79,13 @@ pub fn extract_turn_summaries(msgs: &[NormalizedMessage]) -> Vec<String> {
         let m = &msgs[i];
         let clean_text = |raw: &str, max_chars: usize, st: &mut RedactionStats| -> String {
             let red = redact_text(raw, st);
-            let first = red
+            let chosen = red
                 .lines()
                 .map(|l| l.trim())
-                .find(|l| !l.is_empty())
+                .find(|l| !is_filler_line(l))
+                .or_else(|| red.lines().map(|l| l.trim()).find(|l| !l.is_empty()))
                 .unwrap_or("");
-            truncate_chars(&collapse_whitespace(first), max_chars)
+            truncate_chars(&collapse_whitespace(chosen), max_chars)
         };
 
         if m.role.eq_ignore_ascii_case("user") {
@@ -80,8 +97,11 @@ pub fn extract_turn_summaries(msgs: &[NormalizedMessage]) -> Vec<String> {
                 for t in &msgs[j].tools {
                     tools.insert(t.clone());
                 }
-                if asst_line.is_empty() && !msgs[j].text.trim().is_empty() {
-                    asst_line = clean_text(&msgs[j].text, 84, &mut rstats);
+                if !msgs[j].text.trim().is_empty() {
+                    let candidate = clean_text(&msgs[j].text, 84, &mut rstats);
+                    if !candidate.is_empty() {
+                        asst_line = candidate;
+                    }
                 }
                 j += 1;
             }

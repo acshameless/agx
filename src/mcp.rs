@@ -293,7 +293,7 @@ fn tool_definitions() -> Value {
                     "start_turn": { "type": "integer", "minimum": 1, "default": 1 },
                     "end_turn": { "type": "integer", "minimum": 1 },
                     "branch": { "type": "string", "description": "Optional forked branch name or branch_id" },
-                    "redact": { "type": "boolean", "default": false },
+                    "redact": { "type": "boolean", "default": true },
                     "max_chars_per_turn": { "type": "integer", "minimum": 1 }
                 },
                 "additionalProperties": false
@@ -306,6 +306,47 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "session_id": { "type": "string", "description": "Optional session or branch prefix filter" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "list_skills",
+            "description": "List shared skills, rules, and roles across ~/.agx/skills/, ~/.agx/distilled/, agent-native skill dirs, and the active workspace.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["skill", "rule", "role"], "description": "Optional kind filter" },
+                    "query": { "type": "string", "description": "Optional substring filter on name or summary" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "get_skill",
+            "description": "Read a shared skill, rule, or role by name (automatically secret-redacted).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string", "description": "Skill, rule, or role name (or prefix)" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "save_memory",
+            "description": "Save a durable engineering decision, lesson, or summary into the shared ~/.agx/ hub so other agents can recall it.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["session_id"],
+                "properties": {
+                    "session_id": { "type": "string", "description": "Session ID or shared memory topic key (e.g. 'claude-code:cc-01' or 'auth-architecture')" },
+                    "agent": { "type": "string", "description": "Originating agent name (default: 'shared')" },
+                    "summary": { "type": "string", "description": "Concise summary of the context or decision" },
+                    "decisions": { "type": "array", "items": { "type": "string" }, "description": "Durable decisions to record" },
+                    "lessons": { "type": "array", "items": { "type": "string" }, "description": "Pitfalls or lessons learned to record" },
+                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags" }
                 },
                 "additionalProperties": false
             }
@@ -341,8 +382,146 @@ fn handle_tools_call(
         "get_handoff" => tool_get_handoff(args, cfg),
         "read_transcript_range" => tool_read_transcript_range(args),
         "list_branches" => tool_list_branches(args),
+        "list_skills" => tool_list_skills(args, cfg),
+        "get_skill" => tool_get_skill(args, cfg),
+        "save_memory" => tool_save_memory(args),
         other => Err((-32602, format!("Unknown tool: {other}"))),
     }
+}
+
+fn tool_list_skills(
+    args: &Map<String, Value>,
+    cfg: &McpServerConfig,
+) -> std::result::Result<Value, (i64, String)> {
+    let kind_filter = opt_string(args, "kind")?.map(|s| s.to_ascii_lowercase());
+    let query_filter = opt_string(args, "query")?.map(|s| s.to_ascii_lowercase());
+    let ws = cfg.workspace.as_deref().map(std::path::Path::new);
+    let skills: Vec<_> = crate::skills::list_skills(ws)
+        .into_iter()
+        .filter(|s| {
+            kind_filter
+                .as_deref()
+                .map(|k| s.kind.eq_ignore_ascii_case(k))
+                .unwrap_or(true)
+        })
+        .filter(|s| {
+            query_filter
+                .as_deref()
+                .map(|q| {
+                    s.name.to_ascii_lowercase().contains(q)
+                        || s.summary.to_ascii_lowercase().contains(q)
+                })
+                .unwrap_or(true)
+        })
+        .collect();
+    let payload = json!({
+        "count": skills.len(),
+        "skills": skills,
+    });
+    let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into());
+    Ok(tool_ok(text, payload))
+}
+
+fn tool_get_skill(
+    args: &Map<String, Value>,
+    cfg: &McpServerConfig,
+) -> std::result::Result<Value, (i64, String)> {
+    let Some(name) = opt_string(args, "name")? else {
+        return Err((-32602, "Invalid params: `name` is required".into()));
+    };
+    let ws = cfg.workspace.as_deref().map(std::path::Path::new);
+    let (record, content) = crate::skills::get_skill(&name, ws)
+        .map_err(|e| (-32004, format!("Skill not found: {e}")))?;
+    let payload = json!({
+        "skill": record,
+        "content": content,
+    });
+    Ok(tool_ok(content, payload))
+}
+
+fn opt_string_vec(
+    args: &Map<String, Value>,
+    key: &str,
+) -> std::result::Result<Vec<String>, (i64, String)> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => {
+            let mut out = Vec::new();
+            for v in arr {
+                let Some(s) = v.as_str() else {
+                    return Err((-32602, format!("Invalid params: `{key}` elements must be strings")));
+                };
+                let t = s.trim();
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+            }
+            Ok(out)
+        }
+        Some(_) => Err((-32602, format!("Invalid params: `{key}` must be an array of strings"))),
+    }
+}
+
+fn tool_save_memory(args: &Map<String, Value>) -> std::result::Result<Value, (i64, String)> {
+    let Some(raw_id) = opt_string(args, "session_id")? else {
+        return Err((-32602, "Invalid params: `session_id` is required".into()));
+    };
+    let agent = opt_string(args, "agent")?.unwrap_or_else(|| "shared".into());
+    let summary_in = opt_string(args, "summary")?.unwrap_or_default();
+    let decisions_in = opt_string_vec(args, "decisions")?;
+    let lessons_in = opt_string_vec(args, "lessons")?;
+    let tags_in = opt_string_vec(args, "tags")?;
+
+    let mut rstats = RedactionStats::default();
+    let summary = redact_text(&summary_in, &mut rstats);
+    let decisions: Vec<String> = decisions_in.iter().map(|d| redact_text(d, &mut rstats)).collect();
+    let lessons: Vec<String> = lessons_in.iter().map(|l| redact_text(l, &mut rstats)).collect();
+    let tags: Vec<String> = tags_in.iter().map(|t| redact_text(t, &mut rstats)).collect();
+
+    let key = if raw_id.contains(':') {
+        raw_id.clone()
+    } else {
+        format!("{agent}:{raw_id}")
+    };
+
+    crate::store::update_store(|store| {
+        let entry = store.entry(key.clone()).or_default();
+        if !summary.is_empty() {
+            entry.summary = summary.clone();
+        }
+        for d in &decisions {
+            if !entry.decisions.contains(d) {
+                entry.decisions.push(d.clone());
+            }
+        }
+        for l in &lessons {
+            if !entry.lessons.contains(l) {
+                entry.lessons.push(l.clone());
+            }
+        }
+        for t in &tags {
+            if !entry.tags.contains(t) {
+                entry.tags.push(t.clone());
+            }
+        }
+        entry.updated_at = chrono::Utc::now().to_rfc3339();
+    })
+    .map_err(|e| (-32000, format!("Failed to save shared memory: {e}")))?;
+
+    let payload = json!({
+        "saved": true,
+        "key": key,
+        "redacted_secrets": rstats.redacted,
+        "decisions_added": decisions.len(),
+        "lessons_added": lessons.len(),
+    });
+    let text = format!(
+        "Saved shared memory under `{key}` ({} decision(s), {} lesson(s), {} secret(s) redacted).",
+        decisions.len(),
+        lessons.len(),
+        rstats.redacted
+    );
+    Ok(tool_ok(text, payload))
 }
 
 fn opt_string(
@@ -717,23 +896,36 @@ fn tool_get_handoff(
     let dst_fp = collect_env_fingerprint(&host_id, &eff_target_agent, &eff_target_cwd);
     let diff = compute_env_diff(&src_fp, &dst_fp, &resolved.session.used_tools);
 
-    let distilled = distill_session(&agx_cfg, &resolved.session, &sliced_msgs);
-    let summary = if !resolved.session.summary.is_empty() && start_turn_opt.is_none() && end_turn_opt.is_none() {
-        resolved.session.summary.clone()
-    } else if !distilled.summary.is_empty() {
-        distilled.summary.clone()
+    let is_sliced = start_turn_opt.is_some() || end_turn_opt.is_some();
+    let has_cached = !is_sliced
+        && !resolved.session.summary.is_empty()
+        && (!resolved.decisions.is_empty() || !resolved.lessons.is_empty());
+    let (summary, decisions, lessons) = if has_cached {
+        (
+            resolved.session.summary.clone(),
+            resolved.decisions.clone(),
+            resolved.lessons.clone(),
+        )
     } else {
-        heuristic_summary(&resolved.session, &sliced_msgs)
-    };
-    let decisions = if !resolved.decisions.is_empty() && start_turn_opt.is_none() && end_turn_opt.is_none() {
-        resolved.decisions.clone()
-    } else {
-        distilled.decisions
-    };
-    let lessons = if !resolved.lessons.is_empty() && start_turn_opt.is_none() && end_turn_opt.is_none() {
-        resolved.lessons.clone()
-    } else {
-        distilled.lessons
+        let distilled = distill_session(&agx_cfg, &resolved.session, &sliced_msgs);
+        let summary = if !resolved.session.summary.is_empty() && !is_sliced {
+            resolved.session.summary.clone()
+        } else if !distilled.summary.is_empty() {
+            distilled.summary.clone()
+        } else {
+            heuristic_summary(&resolved.session, &sliced_msgs)
+        };
+        let decisions = if !resolved.decisions.is_empty() && !is_sliced {
+            resolved.decisions.clone()
+        } else {
+            distilled.decisions
+        };
+        let lessons = if !resolved.lessons.is_empty() && !is_sliced {
+            resolved.lessons.clone()
+        } else {
+            distilled.lessons
+        };
+        (summary, decisions, lessons)
     };
 
     let mut handoff_md_path_str: Option<String> = None;

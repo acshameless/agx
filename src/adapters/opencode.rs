@@ -78,7 +78,7 @@ fn parse_opencode_messages_with_conn(conn: &Connection, session_id: &str) -> Res
                 match ptype {
                     "text" => {
                         if let Some(t) = pv.get("text").and_then(|v| v.as_str()) {
-                            let cleaned = t.trim().trim_matches('"').trim();
+                            let cleaned = t.trim();
                             if !cleaned.is_empty() {
                                 texts.push(cleaned.to_string());
                             }

@@ -354,7 +354,7 @@ fn try_acquire_worker_lock(queue_dir: &Path) -> Result<Option<WorkerLockGuard>> 
                     {
                         Some(info) => {
                             let age_ms = now_ms().saturating_sub(info.started_at_ms);
-                            !is_pid_alive(info.pid) && age_ms > 2_000
+                            age_ms > WORKER_LOCK_STALE_MS || (!is_pid_alive(info.pid) && age_ms > 2_000)
                         }
                         None => fs::metadata(&lock_path)
                             .and_then(|m| m.modified())

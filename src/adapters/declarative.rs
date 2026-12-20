@@ -3,7 +3,7 @@ use crate::config::{adapters_dir, expand_tilde};
 use crate::model::{NormalizedMessage, Session, SyncState};
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use rusqlite::{params, types::ValueRef, Connection};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -282,14 +282,20 @@ impl DeclarativeAdapter {
             return;
         };
         for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if p.is_dir() {
+            if ft.is_dir() {
                 if matches!(name.as_str(), ".git" | "node_modules" | "target") {
                     continue;
                 }
                 self.walk_dir(&p, depth + 1, out);
-            } else if p.is_file() && self.matches_file(&p) {
+            } else if ft.is_file() && self.matches_file(&p) {
                 out.push(p);
             }
         }
@@ -923,26 +929,7 @@ impl AgentAdapter for PluginAdapter {
 }
 
 pub fn open_sqlite_readonly(path: &Path) -> Result<Connection> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if let Ok(conn) = Connection::open_with_flags(path, flags) {
-        let probe_ok = conn
-            .prepare("SELECT 1 FROM sqlite_master LIMIT 1")
-            .and_then(|mut stmt| stmt.exists([]))
-            .is_ok();
-        if probe_ok {
-            return Ok(conn);
-        }
-    }
-    let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let encoded = abs
-        .to_string_lossy()
-        .replace('%', "%25")
-        .replace('?', "%3F")
-        .replace('#', "%23");
-    let uri = format!("file:{encoded}?immutable=1");
-    let uri_flags =
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
-    Connection::open_with_flags(&uri, uri_flags)
+    super::open_sqlite_readonly(path)
         .with_context(|| format!("failed to open sqlite DB read-only: {}", path.display()))
 }
 

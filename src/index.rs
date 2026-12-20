@@ -115,8 +115,8 @@ impl SearchIndex {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA busy_timeout = 5000;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
 
              CREATE TABLE IF NOT EXISTS sessions_meta (
@@ -182,7 +182,10 @@ impl SearchIndex {
         let embed_cfg = load_config().embedding;
         let combined = combined_doc_text(doc);
         let (vec, actual_embed_key) = embed_text_with_key(&embed_cfg, &combined);
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         upsert_doc_in_tx(&tx, doc, &content_hash, &vec, &actual_embed_key)?;
         tx.commit()?;
         Ok(())
@@ -231,7 +234,10 @@ impl SearchIndex {
             return Ok(0);
         }
 
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let updated = pending.len();
         for (doc, hash, vec, actual_ek) in pending {
             upsert_doc_in_tx(&tx, doc, &hash, &vec, &actual_ek)?;

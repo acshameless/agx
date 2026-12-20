@@ -271,7 +271,10 @@ fn configure_codex_toml(
     let mut changed = false;
 
     if want_mcp {
-        if existing.contains("[mcp_servers.agx]") {
+        let has_agx_table = existing
+            .lines()
+            .any(|l| l.trim() == "[mcp_servers.agx]");
+        if has_agx_table {
             reports.push(InitActionReport {
                 agent: "codex".into(),
                 component: "mcp".into(),
@@ -284,7 +287,14 @@ fn configure_codex_toml(
                 "\n[mcp_servers.agx]\ncommand = {:?}\nargs = [\"mcp\"]\n",
                 agx_bin
             );
-            updated.push_str(&block);
+            let candidate = format!("{updated}{block}");
+            toml::from_str::<toml::Value>(&candidate).with_context(|| {
+                format!(
+                    "Refusing to write invalid TOML to {} after adding [mcp_servers.agx]",
+                    path.display()
+                )
+            })?;
+            updated = candidate;
             changed = true;
             reports.push(InitActionReport {
                 agent: "codex".into(),
@@ -571,7 +581,13 @@ fn configure_hermes_yaml_mcp(
     } else {
         String::new()
     };
-    if existing.contains("agx:") && existing.contains("mcp_servers:") {
+    let active_lines: Vec<&str> = existing
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    let has_mcp_servers = active_lines.iter().any(|l| l.trim_start().starts_with("mcp_servers:"));
+    let has_agx = active_lines.iter().any(|l| l.trim_start().starts_with("agx:"));
+    if has_agx && has_mcp_servers {
         return Ok(InitActionReport {
             agent: "hermes".into(),
             component: "mcp".into(),
@@ -580,7 +596,7 @@ fn configure_hermes_yaml_mcp(
             detail: "mcp_servers.agx already present".into(),
         });
     }
-    if existing.contains("mcp_servers:") {
+    if has_mcp_servers {
         return Ok(InitActionReport {
             agent: "hermes".into(),
             component: "mcp".into(),
@@ -643,7 +659,7 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
     if allow("claude-code") {
         let installed = home.join(".claude").is_dir()
             || home.join(".claude.json").is_file()
-            || filter.as_deref() == Some("claude-code");
+            || filter.is_some();
         if installed {
             detected_agents.push("claude-code".into());
             if want_mcp {
@@ -720,13 +736,13 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
 
     // 5. Gemini CLI
     if allow("gemini") {
-        let installed = home.join(".gemini").is_dir() || filter.as_deref() == Some("gemini");
+        let installed = home.join(".gemini").is_dir() || filter.is_some();
         if installed {
             detected_agents.push("gemini".into());
             if want_mcp {
                 actions.push(merge_json_mcp_server(
                     "gemini",
-                    &home.join(".gemini/config/mcp_config.json"),
+                    &home.join(".gemini/settings.json"),
                     &agx_bin,
                     opts.dry_run,
                 )?);

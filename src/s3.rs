@@ -10,7 +10,7 @@ use std::io::Read;
 use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
-const MAX_S3_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_S3_RESPONSE_BYTES: u64 = 40 * 1024 * 1024;
 const MAX_S3_LIST_PAGES: usize = 1000;
 
 /// Lightweight, zero-SDK S3-compatible client using AWS Signature Version 4 (`AWS4-HMAC-SHA256`).
@@ -261,6 +261,7 @@ impl S3Client {
         let trunc_re = Regex::new(r"<IsTruncated>\s*true\s*</IsTruncated>").context("trunc regex")?;
 
         let mut seen_tokens: HashSet<String> = HashSet::new();
+        let mut completed = false;
         for _page in 0..MAX_S3_LIST_PAGES {
             let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
             if !full_prefix.is_empty() {
@@ -285,7 +286,13 @@ impl S3Client {
                     }
                 }
             }
+            completed = true;
             break;
+        }
+        if !completed {
+            return Err(anyhow!(
+                "S3 list_objects exceeded MAX_S3_LIST_PAGES ({MAX_S3_LIST_PAGES}); aborting to avoid partial listing"
+            ));
         }
         Ok(keys)
     }

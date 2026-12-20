@@ -134,7 +134,12 @@ impl AgentAdapter for HermesAdapter {
                         .map(|m| m.text.lines().next().unwrap_or("").trim().chars().take(100).collect())
                         .unwrap_or_else(|| format!("Hermes session ({sid})"))
                 };
-                let secs = ts as i64;
+                let ts_secs = if ts > 1_000_000_000_000.0 {
+                    ts / 1000.0
+                } else {
+                    ts
+                };
+                let secs = ts_secs as i64;
                 let dt: DateTime<Utc> = Utc
                     .timestamp_opt(secs, 0)
                     .single()
@@ -156,7 +161,7 @@ impl AgentAdapter for HermesAdapter {
                     status: "saved".to_string(),
                     model,
                     updated_at: dt.to_rfc3339(),
-                    mtime: ts,
+                    mtime: ts_secs,
                     messages_path: Some(msg_path_with_id),
                     touched_files: Vec::new(),
                     used_tools: tools.into_iter().take(24).collect(),

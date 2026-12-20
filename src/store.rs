@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -84,17 +84,23 @@ pub fn load_store_checked() -> Result<SummaryStore> {
     }
 }
 
-pub fn save_store(store: &SummaryStore) -> Result<()> {
-    let p = summaries_path();
-    if let Some(parent) = p.parent() {
-        fs::create_dir_all(parent)?;
+/// Atomically write `bytes` to `path` using a unique PID+nanos temp file, `0600` mode on Unix,
+/// `sync_all()`, and atomic rename.
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
     }
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = p.with_extension(format!("json.{}.{}.tmp", std::process::id(), nanos));
-    let payload = serde_json::to_string_pretty(store)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("agx");
+    let tmp = path.with_extension(format!("{ext}.{}.{}.tmp", std::process::id(), nanos));
     {
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
@@ -104,71 +110,81 @@ pub fn save_store(store: &SummaryStore) -> Result<()> {
             opts.mode(0o600);
         }
         let mut file = opts.open(&tmp)?;
-        file.write_all(payload.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
     }
-    if let Err(e) = fs::rename(&tmp, &p) {
+    if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
     }
     Ok(())
 }
 
-struct StoreLockGuard(PathBuf);
+pub fn save_store(store: &SummaryStore) -> Result<()> {
+    let p = summaries_path();
+    let payload = serde_json::to_string_pretty(store)?;
+    atomic_write_bytes(&p, payload.as_bytes())
+}
 
-impl Drop for StoreLockGuard {
+pub struct AdvisoryLock {
+    path: PathBuf,
+    token: String,
+}
+
+impl Drop for AdvisoryLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Ok(raw) = fs::read_to_string(&self.path) {
+            if raw.trim() == self.token {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
     }
 }
 
-/// Acquire `~/.agx/summaries.lock` with stale-lock recovery (>30s), load `summaries.json`
-/// (failing fast on corruption instead of wiping), run `f(&mut store)`, atomically write via
-/// unique `0600` temp file + `sync_all` + `rename`, and release lock on drop.
-pub fn update_store<F>(f: F) -> Result<()>
-where
-    F: FnOnce(&mut SummaryStore),
-{
-    let lock_path = summaries_lock_path();
+pub fn acquire_advisory_lock(
+    lock_path: &Path,
+    stale_after: Duration,
+    wait_timeout: Duration,
+) -> Result<AdvisoryLock> {
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
     }
-
-    let stale_after = Duration::from_secs(30);
-    let wait_timeout = Duration::from_secs(15);
     let started = Instant::now();
     let mut backoff_ms = 10u64;
 
-    let _guard = loop {
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let token = format!("pid={};ts={}", std::process::id(), nanos);
         match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&lock_path)
+            .open(lock_path)
         {
             Ok(mut file) => {
-                let _ = writeln!(file, "pid={}", std::process::id());
-                break StoreLockGuard(lock_path.clone());
+                let _ = writeln!(file, "{token}");
+                let _ = file.sync_all();
+                return Ok(AdvisoryLock {
+                    path: lock_path.to_path_buf(),
+                    token,
+                });
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let is_stale = fs::metadata(&lock_path)
+                let is_stale = fs::metadata(lock_path)
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
                     .map(|age| age > stale_after)
                     .unwrap_or(false);
                 if is_stale {
-                    // Atomically claim the stale lock via rename so racing processes
-                    // cannot unlink a fresh lock acquired by another writer.
-                    let nanos = SystemTime::now()
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .map(|d| d.as_nanos())
-                        .unwrap_or(0);
                     let stale_claim = lock_path.with_extension(format!(
                         "lock.stale.{}.{}",
                         std::process::id(),
                         nanos
                     ));
-                    if fs::rename(&lock_path, &stale_claim).is_ok() {
+                    if fs::rename(lock_path, &stale_claim).is_ok() {
                         let _ = fs::remove_file(&stale_claim);
                     }
                     continue;
@@ -184,8 +200,18 @@ where
             }
             Err(e) => return Err(e.into()),
         }
-    };
+    }
+}
 
+/// Acquire `~/.agx/summaries.lock` with stale-lock recovery (>30s), load `summaries.json`
+/// (failing fast on corruption instead of wiping), run `f(&mut store)`, atomically write via
+/// unique `0600` temp file + `sync_all` + `rename`, and release lock on drop.
+pub fn update_store<F>(f: F) -> Result<()>
+where
+    F: FnOnce(&mut SummaryStore),
+{
+    let lock_path = summaries_lock_path();
+    let _guard = acquire_advisory_lock(&lock_path, Duration::from_secs(30), Duration::from_secs(15))?;
     let mut store = load_store_checked()?;
     f(&mut store);
     save_store(&store)

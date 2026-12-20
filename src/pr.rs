@@ -42,9 +42,11 @@ pub fn generate_pr_attachment(
         (all_msgs.clone(), 1usize, format!("all {total_turns} turns"))
     };
 
+    let is_sliced = turns_spec.is_some();
     let store = load_store();
     let k = store_key(&session.host, &session.agent, &session.id, session.is_remote);
-    let cached = store.get(&k);
+    let cached_full = store.get(&k);
+    let cached = if is_sliced { None } else { cached_full };
 
     let offline = distill_session_offline(session, &selected_msgs);
 
@@ -52,7 +54,7 @@ pub fn generate_pr_attachment(
     let raw_summary = cached
         .map(|c| c.summary.as_str())
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| (!session.summary.trim().is_empty()).then_some(session.summary.as_str()))
+        .or_else(|| (!is_sliced && !session.summary.trim().is_empty()).then_some(session.summary.as_str()))
         .unwrap_or_else(|| {
             if !offline.summary.is_empty() {
                 offline.summary.as_str()
@@ -62,11 +64,11 @@ pub fn generate_pr_attachment(
         });
     let summary = redact_text(raw_summary, &mut stats);
 
-    let decisions_raw: Vec<String> = cached
+    let decisions_raw: Vec<String> = cached_full
         .map(|c| c.decisions.clone())
         .filter(|v| !v.is_empty())
         .unwrap_or(offline.decisions);
-    let lessons_raw: Vec<String> = cached
+    let lessons_raw: Vec<String> = cached_full
         .map(|c| c.lessons.clone())
         .filter(|v| !v.is_empty())
         .unwrap_or(offline.lessons);

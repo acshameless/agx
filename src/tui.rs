@@ -47,13 +47,28 @@ const C_SEL_BG: Color = Color::Rgb(24, 38, 56);
 const C_BAR_BG: Color = Color::Rgb(15, 20, 29);
 const C_BADGE_FG: Color = Color::Rgb(10, 14, 21);
 
-const AGENT_CYCLE: &[&str] = &["all", "claude-code", "codex", "cline", "kiro", "gemini"];
+const AGENT_CYCLE: &[&str] = &[
+    "all",
+    "claude-code",
+    "codex",
+    "cline",
+    "kiro",
+    "gemini",
+    "opencode",
+    "reasonix",
+    "hermes",
+    "antigravity",
+];
 const TARGET_AGENTS: &[(&str, &str)] = &[
     ("claude-code", "Claude"),
     ("codex", "Codex"),
     ("cline", "Cline"),
     ("kiro", "Kiro"),
     ("gemini", "Gemini"),
+    ("opencode", "OpenCode"),
+    ("reasonix", "Reasonix"),
+    ("hermes", "Hermes"),
+    ("antigravity", "Antigravity"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2379,6 +2394,13 @@ pub fn agent_badge_label(agent: &str) -> &'static str {
         "cline" => "Cline",
         "kiro" => "Kiro",
         "gemini" => "Gemini",
+        "opencode" => "OpenCode",
+        "reasonix" => "Reasonix",
+        "hermes" => "Hermes",
+        "antigravity" => "AGY",
+        "cursor" => "Cursor",
+        "windsurf" => "Windsurf",
+        "aider" => "Aider",
         _ => "Agent",
     }
 }
@@ -2390,6 +2412,10 @@ fn agent_color(agent: &str) -> Color {
         "cline" => C_CYAN,
         "kiro" => C_VIOLET,
         "gemini" => C_GEMINI,
+        "opencode" => Color::Rgb(56, 189, 248),
+        "reasonix" => Color::Rgb(192, 132, 252),
+        "hermes" => Color::Rgb(251, 191, 36),
+        "antigravity" => Color::Rgb(96, 165, 250),
         _ => C_TEXT,
     }
 }

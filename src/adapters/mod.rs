@@ -16,8 +16,21 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::Duration;
+
+/// Read at most `max_lines` from a text/JSONL file without loading multi-MB transcripts into memory.
+pub fn read_first_lines(path: &Path, max_lines: usize) -> Vec<String> {
+    let Ok(file) = fs::File::open(path) else {
+        return Vec::new();
+    };
+    BufReader::new(file)
+        .lines()
+        .take(max_lines)
+        .flatten()
+        .collect()
+}
 
 /// Strictly read-only SQLite opener shared across SQLite-backed adapters (OpenCode, Hermes, etc.).
 /// Falls back to `immutable=1` URI when a WAL/SHM directory is read-only.
@@ -27,7 +40,13 @@ pub fn open_sqlite_readonly(db_path: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) {
         let _ = conn.busy_timeout(Duration::from_millis(1500));
-        return Ok(conn);
+        let probe_ok = conn
+            .prepare("SELECT 1 FROM sqlite_master LIMIT 1")
+            .and_then(|mut stmt| stmt.exists([]))
+            .is_ok();
+        if probe_ok {
+            return Ok(conn);
+        }
     }
     let abs = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
     let mut s = abs.to_string_lossy().replace('\\', "/");

@@ -78,11 +78,10 @@ fn peek_reasonix_session(path: &Path) -> (String, String, String, String, Vec<St
         }
     }
 
-    if let Ok(raw) = fs::read_to_string(path) {
-        for line in raw.lines().take(200) {
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
+    for line in super::read_first_lines(path, 200) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
             if model.is_empty() {
                 if let Some(m) = v
                     .get("modelRef")
@@ -131,7 +130,6 @@ fn peek_reasonix_session(path: &Path) -> (String, String, String, String, Vec<St
                 }
             }
         }
-    }
 
     (
         sid,

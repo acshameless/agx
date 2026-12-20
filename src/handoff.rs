@@ -80,7 +80,7 @@ pub fn render_indexed_transcript(session: &Session, msgs: &[NormalizedMessage]) 
     );
 
     let toc_lines_count = body_sections.len();
-    let header_lines = header.lines().count();
+    let header_lines = header.matches('\n').count();
     let mut cur_line = header_lines + toc_lines_count + 4; // blank + ## Conversation + blank + 1-based line
 
     let mut toc = String::new();
@@ -91,7 +91,7 @@ pub fn render_indexed_transcript(session: &Session, msgs: &[NormalizedMessage]) 
             "| {turn} | {role} | L{cur_line} | {safe_preview} |\n"
         ));
         let section = format!("### Turn {turn} — {role}\n\n{content}\n\n");
-        cur_line += section.lines().count();
+        cur_line += section.matches('\n').count();
         body.push_str(&section);
     }
 
@@ -468,7 +468,17 @@ pub fn copy_to_clipboard(text: &str) -> Result<String> {
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
     } else if cfg!(windows) {
-        &[("clip", &[])]
+        &[
+            (
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "[Console]::InputEncoding=[System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+                ],
+            ),
+            ("clip", &[]),
+        ]
     } else {
         &[
             ("wl-copy", &[]),
@@ -504,6 +514,22 @@ pub fn copy_to_clipboard(text: &str) -> Result<String> {
     Ok("Sent via OSC-52 clipboard".into())
 }
 
+fn build_cli_command(bin: &str, args: &[String]) -> Command {
+    #[cfg(windows)]
+    {
+        // npm-installed CLIs (claude, codex, cline, gemini, opencode) ship as .cmd shims on Windows.
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(bin).args(args);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new(bin);
+        cmd.args(args);
+        cmd
+    }
+}
+
 /// Launch the target agent interactively in `target_cwd` (NEVER passing a positional prompt).
 pub fn launch_handoff_interactive(pack: &HandoffPack) -> Result<()> {
     let adapter = find_adapter(&pack.target_agent)
@@ -518,8 +544,7 @@ pub fn launch_handoff_interactive(pack: &HandoffPack) -> Result<()> {
     println!("[agx] Pointer prompt copied to clipboard — paste (Cmd+V / Ctrl+Shift+V) once {} opens:\n", adapter.display_name());
     println!("  {}\n", pack.pointer_prompt.replace('\n', "\n  "));
 
-    let mut cmd = Command::new(bin);
-    cmd.args(args);
+    let mut cmd = build_cli_command(bin, args);
     if !pack.target_cwd.is_empty() && Path::new(&pack.target_cwd).is_dir() {
         cmd.current_dir(&pack.target_cwd);
     }
@@ -538,8 +563,7 @@ pub fn resume_local_session(session: &Session) -> Result<()> {
     let (bin, args) = parts
         .split_first()
         .ok_or_else(|| anyhow!("Empty resume command"))?;
-    let mut cmd = Command::new(bin);
-    cmd.args(args);
+    let mut cmd = build_cli_command(bin, args);
     if !session.cwd.is_empty() && Path::new(&session.cwd).is_dir() {
         cmd.current_dir(&session.cwd);
     }

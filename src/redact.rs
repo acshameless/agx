@@ -53,7 +53,7 @@ fn redactors() -> &'static CompiledRedactors {
             )
             .expect("uri regex"),
             env: Regex::new(
-                r#"(?i)(\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE_KEY|SIGNING_KEY)\s*[:=]\s*["']?)([^\s"'\\,;]{12,})(["']?)"#,
+                r#"(?i)(\b[A-Z0-9_-]*(?:API[-_]?KEY|SECRET[-_]?KEY|SECRET|ACCESS[-_]?TOKEN|AUTH[-_]?TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[-_]?KEY|SIGNING[-_]?KEY)["']?\s*[:=]\s*["']?)([^\s"'\\,;{}]{12,})(["']?)"#,
             )
             .expect("env regex"),
         }
@@ -146,6 +146,28 @@ pub fn redact_text(input: &str, stats: &mut RedactionStats) -> String {
     out
 }
 
+fn is_secret_json_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    [
+        "api_key",
+        "apikey",
+        "api-key",
+        "secret_key",
+        "secret-key",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "password",
+        "passwd",
+        "passphrase",
+        "private_key",
+        "signing_key",
+    ]
+    .iter()
+    .any(|needle| k == *needle || k.ends_with(needle))
+}
+
 fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: bool) -> Value {
     match val {
         Value::String(s) => {
@@ -186,31 +208,59 @@ fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: 
                 .to_lowercase();
             let is_tr = in_tool_result || btype == "tool_result" || btype == "function_response" || role == "tool";
 
-            if btype == "image" {
-                if let Some(src) = map.get("source").and_then(|v| v.as_object()) {
-                    if src.get("type").and_then(|v| v.as_str()) == Some("base64") {
-                        if let Some(d) = src.get("data").and_then(|v| v.as_str()) {
-                            if d.len() > 4096 {
-                                stats.omitted_blobs += 1;
-                                let mut next = map.clone();
-                                next.insert(
-                                    "source".into(),
-                                    serde_json::json!({
-                                        "type": "omitted_base64",
-                                        "media_type": src.get("media_type").and_then(|v| v.as_str()).unwrap_or("image"),
-                                        "bytes": d.len(),
-                                        "sha256": short_sha(d)
-                                    }),
-                                );
-                                return Value::Object(next);
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                if (btype == "image" || btype == "document") && k == "source" {
+                    if let Some(src) = v.as_object() {
+                        if src.get("type").and_then(|x| x.as_str()) == Some("base64") {
+                            if let Some(d) = src.get("data").and_then(|x| x.as_str()) {
+                                if d.len() > 4096 {
+                                    stats.omitted_blobs += 1;
+                                    out.insert(
+                                        k.clone(),
+                                        serde_json::json!({
+                                            "type": "omitted_base64",
+                                            "media_type": src.get("media_type").and_then(|x| x.as_str()).unwrap_or(&btype),
+                                            "bytes": d.len(),
+                                            "sha256": short_sha(d)
+                                        }),
+                                    );
+                                    continue;
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            let mut out = serde_json::Map::new();
-            for (k, v) in map {
+                if k == "inlineData" || k == "inline_data" {
+                    if let Some(inline) = v.as_object() {
+                        if let Some(d) = inline.get("data").and_then(|x| x.as_str()) {
+                            if d.len() > 4096 {
+                                stats.omitted_blobs += 1;
+                                out.insert(
+                                    k.clone(),
+                                    serde_json::json!({
+                                        "mimeType": inline.get("mimeType").or_else(|| inline.get("mime_type")).and_then(|x| x.as_str()).unwrap_or("application/octet-stream"),
+                                        "data": format!("[OMITTED_BLOB: {} bytes, sha256:{}]", d.len(), short_sha(d))
+                                    }),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if is_secret_json_key(k) {
+                    if let Value::String(s) = v {
+                        let trimmed = s.trim();
+                        if trimmed.len() >= 8 && !trimmed.starts_with("[REDACTED:") {
+                            stats.redacted += 1;
+                            out.insert(
+                                k.clone(),
+                                Value::String(format!("[REDACTED:JSON_SECRET:{}]", short_sha(trimmed))),
+                            );
+                            continue;
+                        }
+                    }
+                }
                 out.insert(k.clone(), sanitize_json_value(v, stats, is_tr));
             }
             Value::Object(out)
@@ -253,4 +303,39 @@ pub fn sanitize_session_content(raw: &str, is_jsonl: bool, redact: bool) -> (Str
         );
     }
     (out, stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_json_secrets_and_hyphenated_headers() {
+        let raw = r#"{"api_key": "my_super_secret_value_1234", "password": "prod_password_9999"} x-api-key: header_secret_value_9999"#;
+        let mut stats = RedactionStats::default();
+        let cleaned = redact_text(raw, &mut stats);
+        assert!(!cleaned.contains("my_super_secret_value_1234"));
+        assert!(!cleaned.contains("prod_password_9999"));
+        assert!(!cleaned.contains("header_secret_value_9999"));
+        assert!(stats.redacted >= 3);
+    }
+
+    #[test]
+    fn sanitizes_json_secret_keys_and_gemini_inline_data() {
+        let blob = "A".repeat(5000);
+        let raw = serde_json::json!({
+            "api_key": "short_sec",
+            "parts": [{ "inlineData": { "mimeType": "image/png", "data": blob } }],
+            "type": "document",
+            "note": "x-api-key: sibling_secret_value_1234",
+            "source": { "type": "base64", "media_type": "application/pdf", "data": blob }
+        })
+        .to_string();
+        let (cleaned, stats) = sanitize_session_content(&raw, false, true);
+        assert!(!cleaned.contains("short_sec"));
+        assert!(!cleaned.contains("sibling_secret_value_1234"));
+        assert!(!cleaned.contains(&"A".repeat(100)));
+        assert_eq!(stats.omitted_blobs, 2);
+        assert!(stats.redacted >= 2);
+    }
 }

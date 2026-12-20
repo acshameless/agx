@@ -1,7 +1,9 @@
 use agx::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
 use agx::config::{load_config, sanitize_host_id, save_config};
 use agx::distill::{distill_multi_session, write_distilled_output};
+use agx::doctor::run_doctor;
 use agx::env_diff::shorten_path;
+use agx::skills::{get_skill, install_skill_to_agents, list_skills, save_skill};
 use agx::fork::{
     checkout_branch, diff_refs, fork_session, link_child_session_to_branch, list_branches,
     load_branch, ForkBranchMeta,
@@ -363,6 +365,56 @@ enum Commands {
     Link {
         branch_name: String,
         child_session_id: String,
+    },
+    /// Diagnose agx hub health (config, E2EE, adapters, MCP wiring, hooks, index, distiller, skills)
+    Doctor {
+        /// Optional workspace path to include in skill/rule discovery
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// Output machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage shared skills, rules, and roles across ~/.agx/skills/ and all installed agents
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SkillsAction {
+    /// List discovered skills, rules, and roles across hub, agents, and workspace
+    List {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the redacted content of a skill, rule, or role
+    Show {
+        name: String,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Save a file into ~/.agx/skills/<kind>s/ with automatic secret redaction
+    Add {
+        name: String,
+        /// Path to Markdown/text file to import into the shared hub
+        file: PathBuf,
+        /// Kind: skill | rule | role
+        #[arg(long, default_value = "skill")]
+        kind: String,
+    },
+    /// Install a shared hub skill into target agent directories (shared-agents, claude-code, codex, cline)
+    Install {
+        name: String,
+        #[arg(long = "to")]
+        targets: Vec<String>,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1444,6 +1496,76 @@ fn main() -> Result<()> {
                 meta.linked_child_sessions.len()
             );
         }
+        Commands::Doctor { workspace, json } => {
+            let cwd_fallback = std::env::current_dir().ok();
+            let ws = workspace.as_deref().or(cwd_fallback.as_deref());
+            let report = run_doctor(ws)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("agx doctor — hub: {} (host: {})", report.agx_home, report.host_name);
+                for c in &report.checks {
+                    let badge = match c.status.as_str() {
+                        "ok" => "[OK]  ",
+                        "warn" => "[WARN]",
+                        _ => "[INFO]",
+                    };
+                    println!("  {badge} {:<10} {}", c.category, c.detail);
+                }
+            }
+        }
+        Commands::Skills { action } => match action {
+            SkillsAction::List {
+                kind,
+                workspace,
+                json,
+            } => {
+                let cwd_fallback = std::env::current_dir().ok();
+                let ws = workspace.as_deref().or(cwd_fallback.as_deref());
+                let items: Vec<_> = list_skills(ws)
+                    .into_iter()
+                    .filter(|s| {
+                        kind.as_deref()
+                            .map(|k| s.kind.eq_ignore_ascii_case(k))
+                            .unwrap_or(true)
+                    })
+                    .collect();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&items)?);
+                } else if items.is_empty() {
+                    println!("No skills, rules, or roles discovered yet. Add one with `agx skills add <name> <file>`.");
+                } else {
+                    for s in items {
+                        println!(
+                            "{:<14} {:<6} {:<24} {}",
+                            s.source, s.kind, s.name, s.summary
+                        );
+                    }
+                }
+            }
+            SkillsAction::Show { name, workspace } => {
+                let cwd_fallback = std::env::current_dir().ok();
+                let ws = workspace.as_deref().or(cwd_fallback.as_deref());
+                let (_rec, content) = get_skill(&name, ws)?;
+                print!("{content}");
+            }
+            SkillsAction::Add { name, file, kind } => {
+                let raw = fs::read_to_string(&file)?;
+                let saved = save_skill(&name, &kind, &raw)?;
+                println!("Saved shared {kind} `{name}` -> {}", saved.display());
+            }
+            SkillsAction::Install {
+                name,
+                targets,
+                dry_run,
+            } => {
+                let cwd_fallback = std::env::current_dir().ok();
+                let results = install_skill_to_agents(&name, &targets, cwd_fallback.as_deref(), dry_run)?;
+                for r in results {
+                    println!("{r}");
+                }
+            }
+        },
     }
     Ok(())
 }

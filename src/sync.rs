@@ -248,16 +248,7 @@ fn build_canonical_envelope(
 }
 
 fn atomic_write(path: &Path, content: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("agx")
-    ));
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    crate::store::atomic_write_bytes(path, content.as_bytes())
 }
 
 fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String> {
@@ -721,13 +712,25 @@ fn stage_shared_sessions(
                 host: host_id.to_string(),
                 raw_title: raw_title_out,
                 summary: summary_text,
-                tags: s.tags.clone(),
-                cwd: s.cwd.clone(),
+                tags: if cfg.redact_secrets {
+                    s.tags.iter().map(|t| redact_text(t, &mut stats)).collect()
+                } else {
+                    s.tags.clone()
+                },
+                cwd: if cfg.redact_secrets {
+                    redact_text(&s.cwd, &mut stats)
+                } else {
+                    s.cwd.clone()
+                },
                 model: s.model.clone(),
                 updated_at: s.updated_at.clone(),
                 mtime: s.mtime,
                 messages_file: plain_msg_filename.to_string(),
-                touched_files: s.touched_files.clone(),
+                touched_files: if cfg.redact_secrets {
+                    s.touched_files.iter().map(|f| redact_text(f, &mut stats)).collect()
+                } else {
+                    s.touched_files.clone()
+                },
                 used_tools: s.used_tools.clone(),
                 env_fingerprint: Some(fp),
                 lineage: s.lineage.clone(),
@@ -848,6 +851,11 @@ pub fn decrypt_session_payload(session: &Session, key_override: Option<&str>) ->
 
 /// Pull latest shared sessions from the configured backend (`local`, `s3`, or `git`).
 pub fn sync_pull(cfg: &AgxConfig) -> Result<String> {
+    let _lock = crate::store::acquire_advisory_lock(
+        &crate::config::agx_dir().join("sync.lock"),
+        std::time::Duration::from_secs(120),
+        std::time::Duration::from_secs(30),
+    )?;
     if cfg.is_local_backend() {
         return sync_pull_local(cfg);
     }
@@ -966,6 +974,11 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
 
 /// Push opt-in shared sessions with Pre-Push secret redaction (and optional turn-trim / E2EE) to the active backend.
 pub fn sync_push(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<PushReport> {
+    let _lock = crate::store::acquire_advisory_lock(
+        &crate::config::agx_dir().join("sync.lock"),
+        std::time::Duration::from_secs(120),
+        std::time::Duration::from_secs(30),
+    )?;
     if cfg.is_local_backend() {
         return sync_push_local(cfg, sessions, dry_run);
     }
@@ -998,20 +1011,27 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
         return Ok(report);
     }
 
-    // Upload every staged shared session file (`meta.json`, `messages.*`)
+    // Upload every staged shared session file (`messages.*` BEFORE `meta.json` so readers never see dangling metadata)
     let mut uploaded_keys: BTreeSet<String> = BTreeSet::new();
     for slug in &staged.allowed_slugs {
         let local_slug_dir = sessions_dir.join(slug);
         if let Ok(entries) = fs::read_dir(&local_slug_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if !p.is_file() {
-                    continue;
-                }
-                let fname = entry.file_name().to_string_lossy().to_string();
-                if fname != "meta.json" && !is_allowed_messages_file(&fname) {
-                    continue;
-                }
+            let mut files: Vec<(String, PathBuf)> = entries
+                .flatten()
+                .filter_map(|entry| {
+                    let p = entry.path();
+                    if !p.is_file() {
+                        return None;
+                    }
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname != "meta.json" && !is_allowed_messages_file(&fname) {
+                        return None;
+                    }
+                    Some((fname, p))
+                })
+                .collect();
+            files.sort_by_key(|(fname, _)| if fname == "meta.json" { 1u8 } else { 0u8 });
+            for (fname, p) in files {
                 let rel_key = format!("hosts/{host_id}/sessions/{slug}/{fname}");
                 let full_key = client.full_key(&rel_key);
                 let ct = if fname.ends_with(".jsonl") {

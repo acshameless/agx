@@ -111,8 +111,11 @@ fn scan_mcp_servers_safe() -> BTreeMap<String, McpSafeInfo> {
     let candidates = [
         home.join(".claude.json"),
         home.join(".cline/data/settings/cline_mcp_settings.json"),
-        home.join(".gemini/config/mcp_config.json"),
+        home.join(".gemini/settings.json"),
+        home.join(".gemini/antigravity/mcp_config.json"),
         home.join(".kiro/settings/mcp.json"),
+        home.join(".cursor/mcp.json"),
+        home.join(".codeium/windsurf/mcp_config.json"),
     ];
     for cfg_path in candidates {
         let Ok(raw) = fs::read_to_string(&cfg_path) else {
