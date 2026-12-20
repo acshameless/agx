@@ -200,4 +200,6 @@ pub struct DistillationOutput {
     pub root_causes: Vec<String>,
     #[serde(default)]
     pub actions: Vec<String>,
+    #[serde(default)]
+    pub turn_summaries: Vec<String>,
 }

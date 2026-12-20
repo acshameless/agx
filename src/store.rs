@@ -42,6 +42,8 @@ pub struct CachedSessionMeta {
     #[serde(default)]
     pub lessons: Vec<String>,
     #[serde(default)]
+    pub turn_summaries: Vec<String>,
+    #[serde(default)]
     pub distilled_at: String,
     #[serde(default)]
     pub shared_turn_range: Option<[usize; 2]>,

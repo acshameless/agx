@@ -1,34 +1,27 @@
 # `agx`
 
-> **面向 AI 编程时代的本地优先 TUI、MCP 记忆引擎与跨 Agent 上下文总线**：统一检索、蒸馏、分叉、零知识加密同步并安全交接 **Claude Code / OpenAI Codex / Cline / Kiro / Gemini CLI** 等主流 Coding Agent 的工程上下文与推理资产。
+> **多 Agent 开发者的本地上下文管理与跨工具记忆引擎**——不接管你的 Agent，不改写原生日志，让散落在所有主流 Coding Agent 与多台设备上的工程推理**人能秒查交接、Agent 能自主回忆、随时脱敏分享给朋友或团队**。
 >
-> [English](README.md) | [简体中文](README.zh-CN.md) | [架构设计](docs/ARCHITECTURE.md) | [适配器开发指南](docs/ADAPTER_GUIDE.md)
-
----
-
-## 解决什么问题？
-
-日常高频使用多个 CLI Coding Agent 时，大家都会遇到完全相同的三大痛点：
-1. **标题严重误导**：原生历史只截首句（`"hi"` / `"帮我看下报错"`），过两天根本分不清每条会话干了什么。
-2. **路径记忆负担**：几十条会话散落在不同项目目录，每次恢复都要「找目录 → `cd` → 查 ID」。
-3. **跨机与跨 Agent 断层**：在 Linux 上用 **Claude Code** 排障到一半，换到 Windows 上想用 **Codex** 或 **Cline** 接着干，直接拷贝原始日志会引发严重的路径与 MCP 幻觉。
-
-`agx` 用一个**零运行时依赖的 Rust 单文件二进制**彻底解决以上问题，并对各 Agent 原生目录保持**严格只读保护**。
+> [English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://agx.shameless.top) | [架构设计](docs/ARCHITECTURE.md) | [适配器开发指南](docs/ADAPTER_GUIDE.md)
 
 ---
 
 ## 核心特性
 
-- **多 Agent 统一纳管**：内置 **Claude Code**、**Codex CLI**、**Cline CLI**、**Kiro**、**Gemini CLI** 适配器，只需实现一个 `AgentAdapter` Trait 即可扩展新 Agent。
-- **高质感 Ratatui TUI**：毫秒级启动、Vim 导航、`/` 实时过滤、`:` 命令栏、按目录钻取、实时预览抽屉（含 Decisions / Lessons）与 `Handoff Pre-flight` 视图。
-- **可插拔显式共享同步（本地目录 + S3/R2 对象存储 + Git 云端，零冲突）**：
-  - **本地/网盘挂载目录同步 (`--local-dir`)**：直接支持 iCloud Drive、Dropbox、OneDrive、Syncthing、NAS/SMB 或任意本地目录，按 `hosts/<host_id>/` 隔离并原子写入，天然无冲突；
-  - **S3 / Cloudflare R2 对象存储 (`--s3-bucket`)**：内置纯 Rust AWS SigV4 (`AWS4-HMAC-SHA256`) 客户端，零外部依赖，直接支持 **AWS S3、Cloudflare R2、MinIO、Backblaze B2、阿里云 OSS、腾讯云 COS** 等 S3 兼容存储，配合 `~/.agx/s3-cache` 本地缓存实现毫秒级离线浏览；
-  - **Git 云端仓库同步 (`--repo`，GitHub/GitLab/Gitea)**：分层 `.gitignore` 白名单仅同步显式共享会话，绝不混入业务源码或私密会话；**每主机一个永久分支 (`host/<host_id>`)** 永不删除，推送时 `--no-ff` 无冲突合并入 `main`；
-  - **全后端 Pre-Push 密钥脱敏**：无论推送到本地目录、S3/R2 还是 Git 仓库，都会先对副本自动脱敏 API Key / GitHub Token / PEM 私钥，绝不修改原件。
-- **跨机器 & 跨 Agent Handoff**：
-  - 自动生成四维隐私安全 **`EnvDiff`**（系统/Shell、Git 仓库/分支/脏文件、缺失且曾调用的 MCP、Skills/Rules/Workflows）；
-  - 落盘结构化 `handoff.md` + 行号索引只读归档 `transcript.md`，支持自定义 **`PreHandoff` 兼容性预适配 Hook**，一键从任意源 Agent 交接给任意目标 Agent（如 `agx handoff <id> --to codex`）。
+- **全主流 Agent 持续兼容（严格只读原生目录）**：
+  - 开箱内置只读适配器覆盖 **Claude Code、Codex CLI、OpenCode（SQLite + JSON）、Reasonix、Hermes Agent、Antigravity、Cline、Kiro、Gemini CLI**，并持续扩展覆盖全部主流 Coding Agent。
+  - 支持 `~/.agx/adapters/*.toml` 声明式（JSON / JSONL / Markdown / 只读 SQLite）与 CLI 插件扩展，轻松接入 Cursor、Windsurf、Aider 或内部工具。
+  - **`agx init` 一键全生态接入**：自动检测本机已装的主流 Agent（Claude Code、Codex、Cline、Kiro、Gemini、Antigravity、OpenCode、Reasonix、Hermes、Cursor、Windsurf），先做 `.agx.bak` 备份并保留 `0600` 权限，无损注册 `agx mcp` 与生命周期钩子。
+- **双第一入口：人主动操作（TUI）+ Agent 自主调用（MCP）**：
+  - **高质感 TUI（`agx`）**：`Context` / `Branches` / `Workspaces` 三视图切换、宽屏右侧实时展示**逐轮对话摘要列表（Turn-by-Turn Summary List）**与 **Decisions / Lessons**、`Ctrl+K` 模糊命令面板、`Ctrl+F` 混合检索浮层与 `H` 跨 Agent 交接预览。
+  - **本地 MCP Server（`agx mcp`）**：通过标准 JSON-RPC 2.0 stdio 暴露 `search_sessions`、`get_handoff`、`read_transcript_range`（默认脱敏）与 `list_branches`，让任意 Agent 自主跨工具精准回忆历史上下文。
+- **模型驱动的王牌自动蒸馏 + 逐轮摘要列表**：
+  - 开箱即用纯离线兜底；默认推荐通过 `agx config --distiller-preset deepseek`（使用 `deepseek-flash`）或 `agx config --distiller-preset ollama`（本地 Ollama）配置高速模型，每次任务结束自动提取高质量**逐轮对话摘要列表**、`Decisions`、`Lessons`，并支持一键蒸馏可复用的 `SKILL.md` / `RUNBOOK.md`。
+  - 所有出站 LLM / 向量请求均先强制脱敏，网络异常自动静默回退离线引擎。
+- **个人多机同步 × 朋友/团队轻分享**：
+  - **三端自选存储**：本地/网盘/Syncthing 目录（`--local-dir`）、S3 / Cloudflare R2 / MinIO / OSS / COS（纯 Rust SigV4，`--s3-bucket`）、Git 私有仓（每主机永久分支，`--repo`）。
+  - **隐私与零知识加密**：默认 Opt-in 显式共享、全链路 Pre-Push 自动脱敏（正文 + `meta.json` + `SKILL.md` + `agx pr`）、支持 `--turns S..E` 按轮次裁剪分享、支持客户端 E2EE（XChaCha20-Poly1305 + Argon2id + AAD 域分离校验）。
+  - **跨机/跨 Agent Handoff 与 PR 思维链附件**：四维 `EnvDiff` 防环境幻觉、`PreHandoff` 钩子、行号索引只读 `transcript.md`、`agx pr <id> --turns S..E` 一键生成脱敏 PR 推理附件，以及 `~/.agx/forks/` 隔离分支 `fork` / `diff`。
 
 ---
 
@@ -38,33 +31,24 @@
 # 从源码编译（Rust 1.80+）
 cargo build --release
 
-# 启动 agx 多 Agent TUI
+# 1. 自动检测本机已装 Agent，一键无损接入 MCP 与生命周期钩子
+agx init
+
+# 2. 推荐：一键配置高速模型，解锁逐轮摘要列表与高质量自动蒸馏
+agx config --distiller-preset deepseek   # 使用 $DEEPSEEK_API_KEY + deepseek-flash
+# 或本地 Ollama：agx config --distiller-preset ollama
+
+# 3. 启动交互式 TUI，跨所有 Agent 统一浏览、检索与交接
 agx
 
-# 纯文本或 JSON 列出所有已发现会话
-agx find
-agx find --json
-
-# 方案 A：本地/网盘目录同步（iCloud / Dropbox / OneDrive / Syncthing / NAS）
-agx config --local-dir ~/Syncthing/agx-sync --host-name mac-studio
-
-# 方案 B：Cloudflare R2 / AWS S3 / MinIO 对象存储（密钥推荐通过 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY 传入）
-agx config --s3-bucket my-agx-sessions \
-  --s3-endpoint https://<account_id>.r2.cloudflarestorage.com \
-  --s3-region auto --s3-prefix agx --host-name mac-studio
-# （标准 AWS S3 可省略 --s3-endpoint，仅指定 --s3-region us-east-1 等区域）
-
-# 方案 C：Git 云端仓库同步（GitHub / GitLab / Gitea）
-agx config --repo git@github.com:<user>/<private-agx-sync>.git --host-name linux-dev-01
-
-# 随时在已配置的后端之间切换
-agx config --backend s3      # 或 --backend local | --backend git
-
-# 共享会话并拉取 / 推送
-agx share <session_id> --push
-agx pull
-agx push
-
-# 跨 Agent 交接（例如 Claude Code -> Codex）
+# 4. 混合检索、跨 Agent 交接、PR 附件与知识蒸馏
+agx search "retry backoff" --mode hybrid
 agx handoff <session_id> --to codex --launch
+agx pr <session_id> --turns 2..8 --copy
+agx distill --sessions <id1>,<id2> --format skill --output ./SKILL.md
+
+# 5. 个人多机同步 / 脱敏分享给朋友（Local / S3 & R2 / Git + 可选 E2EE）
+agx config --e2ee true --passphrase-env AGX_E2EE_PASSPHRASE
+agx share <session_id> --turns 3..10 --push
+agx pull
 ```

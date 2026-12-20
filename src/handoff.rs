@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use crate::adapters::{find_adapter, heuristic_summary, parse_messages_for_session};
 use crate::config::{agx_dir, handoffs_dir, sanitize_host_id};
 use crate::env_diff::{collect_env_fingerprint, compute_env_diff, normalize_git_remote};
@@ -79,7 +81,7 @@ pub fn render_indexed_transcript(session: &Session, msgs: &[NormalizedMessage]) 
 
     let toc_lines_count = body_sections.len();
     let header_lines = header.lines().count();
-    let mut cur_line = header_lines + toc_lines_count + 3; // blank + ## Conversation + blank
+    let mut cur_line = header_lines + toc_lines_count + 4; // blank + ## Conversation + blank + 1-based line
 
     let mut toc = String::new();
     let mut body = String::from("\n## Conversation\n\n");
@@ -324,6 +326,17 @@ pub fn generate_handoff_pack(
     target_cwd: &str,
 ) -> Result<HandoffPack> {
     let msgs = parse_messages_for_session(session);
+    generate_handoff_pack_with_messages(session, &msgs, None, target_host, target_agent, target_cwd)
+}
+
+pub fn generate_handoff_pack_with_messages(
+    session: &Session,
+    msgs: &[NormalizedMessage],
+    turn_range: Option<[usize; 2]>,
+    target_host: &str,
+    target_agent: &str,
+    target_cwd: &str,
+) -> Result<HandoffPack> {
     let src_fp: EnvFingerprint = session
         .env_fingerprint
         .clone()
@@ -343,19 +356,22 @@ pub fn generate_handoff_pack(
     let handoff_md_path = out_dir.join("handoff.md");
     let latest_md_path = handoffs_dir().join("latest.md");
 
-    let transcript_md = render_indexed_transcript(session, &msgs);
+    let transcript_md = render_indexed_transcript(session, msgs);
     fs::write(&transcript_md_path, &transcript_md)?;
 
     let summary = if !session.summary.is_empty() {
         session.summary.clone()
     } else {
-        heuristic_summary(session, &msgs)
+        heuristic_summary(session, msgs)
     };
 
     let mut md = String::new();
     md.push_str("# agx Session Handoff Pack\n\n");
     md.push_str(&format!("- **Source**: `{}` on `{}` (`{}`)\n", session.agent, session.host, session.id));
     md.push_str(&format!("- **Target**: `{target_agent}` on `{}` (`{target_cwd}`)\n", dst_fp.host));
+    if let Some([s_turn, e_turn]) = turn_range {
+        md.push_str(&format!("- **Turn Range**: `{s_turn}..{e_turn}`\n"));
+    }
     md.push_str(&format!("- **Generated**: `{}`\n", Utc::now().to_rfc3339()));
     md.push_str(&format!("- **Full Indexed Transcript**: `{}`\n\n", transcript_md_path.display()));
 
@@ -404,12 +420,13 @@ pub fn generate_handoff_pack(
     }
 
     md.push_str("## 4. Recent Conversation Tail\n\n");
+    let base_turn = turn_range.map(|[s, _]| s).unwrap_or(1);
     let tail_start = msgs.len().saturating_sub(6);
     for (idx, m) in msgs.iter().enumerate().skip(tail_start) {
         let preview: String = m.text.trim().chars().take(420).collect();
         md.push_str(&format!(
             "- **Turn {} ({})**: {}\n",
-            idx + 1,
+            base_turn + idx,
             m.role,
             preview.replace('\n', " ")
         ));
@@ -480,35 +497,11 @@ pub fn copy_to_clipboard(text: &str) -> Result<String> {
     }
 
     // OSC-52 terminal clipboard fallback (works over SSH/mosh/tmux)
-    let b64 = simple_base64(text.as_bytes());
+    let b64 = B64.encode(text.as_bytes());
     let mut stdout = std::io::stdout();
     let _ = write!(stdout, "\x1b]52;c;{b64}\x07");
     let _ = stdout.flush();
     Ok("Sent via OSC-52 clipboard".into())
-}
-
-fn simple_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 /// Launch the target agent interactively in `target_cwd` (NEVER passing a positional prompt).

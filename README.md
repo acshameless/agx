@@ -22,15 +22,16 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 
 ## Core Capabilities
 
-- **Unified Multi-Agent Discovery & Open Adapter Spec**:
-  - Built-in read-only adapters for **Claude Code**, **Codex CLI**, **Cline CLI**, **Kiro**, and **Gemini CLI**.
-  - **Declarative & Plugin External Adapters** (`~/.agx/adapters/*.toml`): integrate **Cursor**, **Windsurf**, **Aider**, **OpenCode**, or custom tools via TOML specs (`json_array`, `json_object`, `jsonl`, `markdown`, read-only `sqlite`) or external plugin commands—reference templates in `docs/adapters/`.
-  - **Open Agent Session JSON Schema v1**: published in `docs/schemas/agent-session.v1.schema.json` (`agx schema`, `agx export <id> --format canonical`).
-- **Local MCP Server (`agx mcp`)**:
-  - Exposes `search_sessions`, `get_handoff`, `read_transcript_range`, and `list_branches` over JSON-RPC 2.0 stdio so coding agents can autonomously query and retrieve targeted session turns across tools (`agx mcp --workspace <path>`).
-- **Zero-Touch Lifecycle Hooks & Offline-First Auto-Distillation (`agx hook`)**:
-  - Native integrations for **Claude Code** (`Stop`, `SessionEnd`), **Cline** (`TaskComplete`), and **Codex** (`stop`, `notify`), with copy-pasteable snippets (`agx hook snippet <agent>`).
-  - Non-blocking file queue (`~/.agx/hook-queue/`) + background worker extracts concise summaries, **Decisions**, **Lessons**, and tags completely offline by default (optional user-configured HTTP LLM endpoint), and evaluates rule-based auto-sync.
+- **Broad, Continuously Expanding Multi-Agent Compatibility**:
+  - Built-in read-only adapters for **Claude Code**, **Codex CLI**, **OpenCode** (SQLite + JSON), **Reasonix**, **Hermes Agent**, **Antigravity**, **Cline**, **Kiro**, and **Gemini CLI**, with ongoing expansion across all mainstream coding agents.
+  - **Declarative & Plugin External Adapters** (`~/.agx/adapters/*.toml`): integrate **Cursor**, **Windsurf**, **Aider**, or custom tools via TOML specs (`json_array`, `json_object`, `jsonl`, `markdown`, read-only `sqlite`) or external plugin commands—reference templates in `docs/adapters/`.
+  - **One-Command Ecosystem Setup (`agx init`)**: auto-detects installed agents (Claude Code, Codex, Cline, Kiro, Gemini CLI, Antigravity, OpenCode, Reasonix, Hermes, Cursor, Windsurf) and non-destructively wires `agx mcp` + lifecycle hooks with `.agx.bak` backups.
+- **Dual Hero Entry (Human TUI + Agent MCP)**:
+  - **Interactive TUI (`agx`)**: 3-tab workbench (`Context` / `Branches` / `Workspaces`), wide split-pane inspector with **per-turn conversation summary lists**, **Decisions & Lessons**, `Ctrl+K` Command Palette, `Ctrl+F` hybrid search overlay, and Handoff Pre-flight (`H`).
+  - **Local MCP Server (`agx mcp`)**: exposes `search_sessions`, `get_handoff`, `read_transcript_range` (redacted by default), and `list_branches` over JSON-RPC 2.0 stdio so any coding agent can autonomously recall context from another tool.
+- **Model-Driven Auto-Distillation & Per-Turn Summaries (`agx hook`, `agx config --distiller-preset`)**:
+  - Works 100% offline out of the box, and recommends configuring a fast local (Ollama) or cloud (`deepseek-flash` / OpenAI-compatible) model via `agx config --distiller-preset deepseek|ollama|openai` for high-quality **per-turn summary lists**, **Decisions**, **Lessons**, and reusable **`SKILL.md` / `RUNBOOK.md`** playbooks.
+  - Every outbound LLM/embedding call is redacted first and gracefully falls back to offline mode when unreachable.
 - **Git-like Session Fork, Diff & Time-Travel (`agx fork`, `agx diff`, `agx branches`, `agx checkout`)**:
   - Fork any session or branch from turn `N` into isolated branches under `~/.agx/forks/`—native agent directories remain strictly read-only.
   - Compare divergent turns, decisions, lessons, touched files, tools, and `EnvDiff` across branches or `@turn` time-travel slices (`agx diff left@2 right`).
@@ -52,7 +53,14 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 # Build from source (Rust 1.80+)
 cargo build --release
 
-# Launch agx TUI across all local coding agents
+# 1. Auto-detect installed agents & wire MCP + hooks (non-destructive)
+agx init
+
+# 2. (Recommended) Enable fast model distillation for per-turn summaries, Decisions & Lessons
+agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-flash
+# or local Ollama: agx config --distiller-preset ollama
+
+# 3. Launch agx TUI across all local & synced coding agents
 agx
 
 # Offline hybrid search & knowledge distillation

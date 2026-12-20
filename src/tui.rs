@@ -176,6 +176,7 @@ pub struct TuiApp {
     pub preview_msgs: Vec<NormalizedMessage>,
     pub preview_decisions: Vec<String>,
     pub preview_lessons: Vec<String>,
+    pub preview_turn_summaries: Vec<String>,
     // Handoff pre-flight state
     pub handoff_target_idx: usize,
     pub handoff_target_cwd: String,
@@ -231,6 +232,7 @@ impl TuiApp {
             preview_msgs: Vec::new(),
             preview_decisions: Vec::new(),
             preview_lessons: Vec::new(),
+            preview_turn_summaries: Vec::new(),
             handoff_target_idx: 0,
             handoff_target_cwd: std::env::current_dir()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -375,9 +377,16 @@ impl TuiApp {
                 if let Some(meta) = store.get(&k) {
                     self.preview_decisions = meta.decisions.clone();
                     self.preview_lessons = meta.lessons.clone();
+                    self.preview_turn_summaries = if !meta.turn_summaries.is_empty() {
+                        meta.turn_summaries.clone()
+                    } else {
+                        crate::distill::extract_turn_summaries(&self.preview_msgs)
+                    };
                 } else {
                     self.preview_decisions.clear();
                     self.preview_lessons.clear();
+                    self.preview_turn_summaries =
+                        crate::distill::extract_turn_summaries(&self.preview_msgs);
                 }
             }
         } else {
@@ -385,6 +394,7 @@ impl TuiApp {
             self.preview_msgs.clear();
             self.preview_decisions.clear();
             self.preview_lessons.clear();
+            self.preview_turn_summaries.clear();
         }
     }
 
@@ -1753,28 +1763,24 @@ impl TuiApp {
                 "─".repeat(area.width.saturating_sub(4) as usize),
                 Style::default().fg(C_BORDER),
             )));
-            if self.preview_msgs.is_empty() {
+            if self.preview_turn_summaries.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "(No parsed messages available for preview)",
+                    "(No parsed turns available for summary list)",
                     Style::default().fg(C_DIM),
                 )));
             } else {
-                let start = self.preview_msgs.len().saturating_sub(4);
-                for m in &self.preview_msgs[start..] {
-                    let (role_lbl, role_col) = if m.role == "user" {
-                        ("USER ", C_CYAN)
-                    } else {
-                        ("ASST ", C_EMERALD)
-                    };
-                    let snippet: String = m
-                        .text
-                        .trim()
-                        .replace('\n', " ")
-                        .chars()
-                        .take(120)
-                        .collect();
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "Conversation Summary ({} exchanges)",
+                        self.preview_turn_summaries.len()
+                    ),
+                    Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD),
+                )));
+                let max_show = if area.height >= 26 { 8 } else { 4 };
+                for item in self.preview_turn_summaries.iter().take(max_show) {
+                    let snippet: String = item.chars().take(120).collect();
                     lines.push(Line::from(vec![
-                        Span::styled(role_lbl, Style::default().fg(role_col).add_modifier(Modifier::BOLD)),
+                        Span::styled("  ", Style::default()),
                         Span::styled(snippet, Style::default().fg(C_TEXT)),
                     ]));
                 }

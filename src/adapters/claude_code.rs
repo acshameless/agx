@@ -34,7 +34,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
             if !proj_path.is_dir() {
                 continue;
             }
-            for file_entry in fs::read_dir(&proj_path)?.flatten() {
+            let Ok(file_entries) = fs::read_dir(&proj_path) else {
+                continue;
+            };
+            for file_entry in file_entries.flatten() {
                 let path = file_entry.path();
                 if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                     continue;

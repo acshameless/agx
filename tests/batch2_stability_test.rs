@@ -218,3 +218,83 @@ fn test_tui_handles_non_ascii_timestamp_and_narrow_terminal() {
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
 }
+
+#[test]
+fn test_per_turn_summary_list_and_expanded_agx_init() {
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let sb = HomeSandbox::new("v003");
+
+    // 1. Verify per-turn summary list extraction + redaction
+    let msgs = vec![
+        NormalizedMessage {
+            role: "user".into(),
+            mode: None,
+            text: "Check retry backoff with token ghp_1234567890abcdefghijklmnopqrstuvwxyz1234".into(),
+            tools: vec![],
+        },
+        NormalizedMessage {
+            role: "assistant".into(),
+            mode: None,
+            text: "Cap exponential backoff at 60s and add full jitter.".into(),
+            tools: vec!["Read".into()],
+        },
+        NormalizedMessage {
+            role: "user".into(),
+            mode: None,
+            text: "Add unit test for backoff".into(),
+            tools: vec![],
+        },
+        NormalizedMessage {
+            role: "assistant".into(),
+            mode: None,
+            text: "Added test_backoff_cap in tests/retry.rs".into(),
+            tools: vec!["Edit".into()],
+        },
+    ];
+    let summaries = agx::distill::extract_turn_summaries(&msgs);
+    assert_eq!(summaries.len(), 2);
+    assert!(summaries[0].starts_with("1. "));
+    assert!(summaries[0].contains("→ Cap exponential backoff"));
+    assert!(!summaries[0].contains("ghp_1234567890"));
+    assert!(summaries[1].starts_with("2. Add unit test for backoff"));
+
+    // 2. Verify expanded agx init detects Antigravity, OpenCode, Reasonix, Hermes, Cursor, Windsurf
+    fs::create_dir_all(sb.root.join(".gemini/antigravity")).unwrap();
+    fs::create_dir_all(sb.root.join(".config/opencode")).unwrap();
+    fs::create_dir_all(sb.root.join(".reasonix")).unwrap();
+    fs::create_dir_all(sb.root.join(".hermes")).unwrap();
+    fs::create_dir_all(sb.root.join(".cursor")).unwrap();
+    fs::create_dir_all(sb.root.join(".codeium/windsurf")).unwrap();
+
+    let report = agx::setup::run_init(&agx::setup::InitOptions {
+        dry_run: false,
+        agent_filter: None,
+        mcp_only: true,
+        hooks_only: false,
+        agx_bin_override: Some("/usr/local/bin/agx".into()),
+    })
+    .unwrap();
+
+    for expected in [
+        "antigravity",
+        "opencode",
+        "reasonix",
+        "hermes",
+        "cursor",
+        "windsurf",
+    ] {
+        assert!(
+            report.detected_agents.iter().any(|a| a == expected),
+            "Expected {expected} detected in {:?}",
+            report.detected_agents
+        );
+    }
+    let oc_json = fs::read_to_string(sb.root.join(".config/opencode/opencode.json")).unwrap();
+    assert!(oc_json.contains("\"type\": \"local\""));
+    let rx_toml = fs::read_to_string(sb.root.join(".reasonix/config.toml")).unwrap();
+    assert!(toml::from_str::<toml::Value>(&rx_toml).is_ok());
+    assert!(rx_toml.contains("[mcp_servers.agx]"));
+    let hermes_yaml = fs::read_to_string(sb.root.join(".hermes/config.yaml")).unwrap();
+    assert!(hermes_yaml.contains("mcp_servers:"));
+    assert!(hermes_yaml.contains("agx:"));
+}

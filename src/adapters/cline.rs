@@ -4,9 +4,10 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// Adapter for open-source Cline CLI (`~/.cline/data/sessions/<sid>/<sid>.messages.json` + read-only `sessions.db`).
 pub struct ClineAdapter;
@@ -75,6 +76,8 @@ impl AgentAdapter for ClineAdapter {
             let used_tools: Vec<String> = msgs
                 .iter()
                 .flat_map(|m| m.tools.iter().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
                 .take(12)
                 .collect();
 
@@ -112,8 +115,15 @@ impl AgentAdapter for ClineAdapter {
     fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
         let raw = String::from_utf8_lossy(bytes);
         let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Array(vec![]));
-        let tag_re = Regex::new(r#"^\s*<user_input(?:\s+mode="([^"]*)")?\s*>([\s\S]*?)</user_input>\s*$"#).ok();
-        let think_re = Regex::new(r"(?is)<thinking>[\s\S]*?</thinking>").ok();
+        static TAG_RE: OnceLock<Regex> = OnceLock::new();
+        static THINK_RE: OnceLock<Regex> = OnceLock::new();
+        let tag_re = Some(TAG_RE.get_or_init(|| {
+            Regex::new(r#"^\s*<user_input(?:\s+mode="([^"]*)")?\s*>([\s\S]*?)</user_input>\s*$"#)
+                .expect("cline tag regex")
+        }));
+        let think_re = Some(THINK_RE.get_or_init(|| {
+            Regex::new(r"(?is)<thinking>[\s\S]*?</thinking>").expect("cline think regex")
+        }));
         let mut out = Vec::new();
         if let Some(arr) = parsed.as_array() {
             for item in arr {

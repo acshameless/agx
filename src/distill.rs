@@ -52,6 +52,66 @@ pub fn distill_session(
     distill_session_offline(session, msgs)
 }
 
+/// Extract a redacted per-exchange summary list (one concise line per user↔assistant turn).
+pub fn extract_turn_summaries(msgs: &[NormalizedMessage]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rstats = RedactionStats::default();
+    let mut i = 0usize;
+    let mut exchange = 0usize;
+
+    while i < msgs.len() && out.len() < 40 {
+        let m = &msgs[i];
+        let clean_text = |raw: &str, max_chars: usize, st: &mut RedactionStats| -> String {
+            let red = redact_text(raw, st);
+            let first = red
+                .lines()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty())
+                .unwrap_or("");
+            truncate_chars(&collapse_whitespace(first), max_chars)
+        };
+
+        if m.role.eq_ignore_ascii_case("user") {
+            let user_line = clean_text(&m.text, 72, &mut rstats);
+            let mut asst_line = String::new();
+            let mut tools = BTreeSet::new();
+            let mut j = i + 1;
+            while j < msgs.len() && !msgs[j].role.eq_ignore_ascii_case("user") {
+                for t in &msgs[j].tools {
+                    tools.insert(t.clone());
+                }
+                if asst_line.is_empty() && !msgs[j].text.trim().is_empty() {
+                    asst_line = clean_text(&msgs[j].text, 84, &mut rstats);
+                }
+                j += 1;
+            }
+            if !user_line.is_empty() || !asst_line.is_empty() {
+                exchange += 1;
+                let line = if !user_line.is_empty() && !asst_line.is_empty() {
+                    format!("{exchange}. {user_line} → {asst_line}")
+                } else if !user_line.is_empty() && !tools.is_empty() {
+                    let tlist = tools.into_iter().take(3).collect::<Vec<_>>().join(", ");
+                    format!("{exchange}. {user_line} → [{tlist}]")
+                } else if !user_line.is_empty() {
+                    format!("{exchange}. {user_line}")
+                } else {
+                    format!("{exchange}. {asst_line}")
+                };
+                out.push(line);
+            }
+            i = j;
+        } else {
+            let asst_line = clean_text(&m.text, 96, &mut rstats);
+            if !asst_line.is_empty() {
+                exchange += 1;
+                out.push(format!("{exchange}. {asst_line}"));
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 pub fn distill_session_offline(
     session: &Session,
     msgs: &[NormalizedMessage],
@@ -172,6 +232,8 @@ pub fn distill_session_offline(
         .map(|a| redact_text(&a, &mut rstats))
         .collect();
 
+    let turn_summaries = extract_turn_summaries(msgs);
+
     DistillationOutput {
         summary,
         decisions,
@@ -179,6 +241,7 @@ pub fn distill_session_offline(
         tags,
         root_causes,
         actions,
+        turn_summaries,
     }
 }
 
@@ -226,6 +289,11 @@ pub fn distill_and_save(
 
         entry.decisions = out.decisions.clone();
         entry.lessons = out.lessons.clone();
+        entry.turn_summaries = if out.turn_summaries.is_empty() {
+            extract_turn_summaries(msgs)
+        } else {
+            out.turn_summaries.clone()
+        };
         entry.distilled_at = now.clone();
         entry.cwd = session.cwd.clone();
         entry.mtime = session.mtime;
@@ -289,7 +357,8 @@ fn distill_with_http(
 
     let prompt = format!(
         "Distill this coding agent session into JSON with keys \
-         `summary` (string), `decisions` (string[]), `lessons` (string[]), \
+         `summary` (string), `turn_summaries` (string[] — one concise 1-line summary per user-assistant exchange), \
+         `decisions` (string[]), `lessons` (string[]), \
          `tags` (string[]), `root_causes` (string[]), `actions` (string[]).\n\
          Session: {} ({})\n\n{}",
         session.id, session.agent, excerpt
@@ -372,7 +441,10 @@ fn distill_with_http(
         .ok_or_else(|| anyhow!("Unrecognized HTTP distiller response shape"))?;
 
     let stripped = strip_json_code_fence(raw_content);
-    let parsed: DistillationOutput = serde_json::from_str(stripped)?;
+    let mut parsed: DistillationOutput = serde_json::from_str(stripped)?;
+    if parsed.turn_summaries.is_empty() {
+        parsed.turn_summaries = extract_turn_summaries(msgs);
+    }
     Ok(parsed)
 }
 

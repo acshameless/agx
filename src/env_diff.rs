@@ -12,9 +12,13 @@ pub fn shorten_path(path: &str) -> String {
         return "(no cwd)".into();
     }
     if let Some(home) = dirs::home_dir() {
-        let h = home.to_string_lossy();
-        if path.starts_with(h.as_ref()) {
-            return format!("~{}", &path[h.len()..]).replace('\\', "/");
+        if let Ok(rel) = Path::new(path).strip_prefix(&home) {
+            let rel_s = rel.to_string_lossy().replace('\\', "/");
+            return if rel_s.is_empty() {
+                "~".into()
+            } else {
+                format!("~/{rel_s}")
+            };
         }
     }
     path.replace('\\', "/")
@@ -26,19 +30,18 @@ pub fn normalize_git_remote(url: &str) -> String {
         return String::new();
     }
     let (host, path) = if !u.contains("://") && u.contains(':') {
-        let without_user = u.split('@').next_back().unwrap_or(u);
-        let mut parts = without_user.splitn(2, ':');
-        (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+        let mut parts = u.splitn(2, ':');
+        let auth = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("");
+        let host = auth.split('@').next_back().unwrap_or(auth);
+        (host, rest)
     } else {
-        let stripped = u
-            .split("://")
-            .nth(1)
-            .unwrap_or(u)
-            .split('@')
-            .next_back()
-            .unwrap_or(u);
-        let mut parts = stripped.splitn(2, '/');
-        (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+        let after_scheme = u.split("://").nth(1).unwrap_or(u);
+        let mut parts = after_scheme.splitn(2, '/');
+        let auth = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("");
+        let host = auth.split('@').next_back().unwrap_or(auth);
+        (host, rest)
     };
     let clean_path = path.trim_matches('/').trim_end_matches(".git");
     if host.is_empty() {

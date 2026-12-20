@@ -449,6 +449,174 @@ fn configure_cline_hook(path: &Path, agx_bin: &str, dry_run: bool) -> Result<Ini
     })
 }
 
+fn merge_opencode_mcp(path: &Path, agx_bin: &str, dry_run: bool) -> Result<InitActionReport> {
+    let mut root: Value = if path.is_file() {
+        let raw = fs::read_to_string(path).unwrap_or_default();
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)
+                .with_context(|| format!("invalid JSON in {}", path.display()))?
+        }
+    } else {
+        json!({})
+    };
+
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("{} root must be a JSON object", path.display()))?;
+    let mcp = obj
+        .entry("mcp")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("mcp in {} is not an object", path.display()))?;
+
+    let desired = json!({
+        "type": "local",
+        "command": [agx_bin, "mcp"],
+        "enabled": true
+    });
+
+    if mcp.get("agx") == Some(&desired) {
+        return Ok(InitActionReport {
+            agent: "opencode".into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "already_configured".into(),
+            detail: "mcp.agx already registered".into(),
+        });
+    }
+    if dry_run {
+        return Ok(InitActionReport {
+            agent: "opencode".into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "dry_run".into(),
+            detail: format!("would register mcp.agx ({agx_bin} mcp)"),
+        });
+    }
+
+    backup_once(path)?;
+    mcp.insert("agx".into(), desired);
+    let rendered = serde_json::to_string_pretty(&root)? + "\n";
+    atomic_write_str(path, &rendered)?;
+
+    Ok(InitActionReport {
+        agent: "opencode".into(),
+        component: "mcp".into(),
+        target_path: path.display().to_string(),
+        status: "configured".into(),
+        detail: format!("registered mcp.agx ({agx_bin} mcp)"),
+    })
+}
+
+fn configure_toml_mcp_server(
+    agent: &str,
+    path: &Path,
+    agx_bin: &str,
+    dry_run: bool,
+) -> Result<InitActionReport> {
+    let existing = if path.is_file() {
+        fs::read_to_string(path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if existing.contains("[mcp_servers.agx]") {
+        return Ok(InitActionReport {
+            agent: agent.into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "already_configured".into(),
+            detail: "[mcp_servers.agx] already present".into(),
+        });
+    }
+    if dry_run {
+        return Ok(InitActionReport {
+            agent: agent.into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "dry_run".into(),
+            detail: format!("would append [mcp_servers.agx] to {}", path.display()),
+        });
+    }
+
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(&format!(
+        "\n[mcp_servers.agx]\ncommand = {:?}\nargs = [\"mcp\"]\n",
+        agx_bin
+    ));
+    toml::from_str::<toml::Value>(&updated)
+        .with_context(|| format!("refusing to write invalid TOML to {}", path.display()))?;
+    backup_once(path)?;
+    atomic_write_str(path, &updated)?;
+    Ok(InitActionReport {
+        agent: agent.into(),
+        component: "mcp".into(),
+        target_path: path.display().to_string(),
+        status: "configured".into(),
+        detail: "added [mcp_servers.agx]".into(),
+    })
+}
+
+fn configure_hermes_yaml_mcp(
+    path: &Path,
+    agx_bin: &str,
+    dry_run: bool,
+) -> Result<InitActionReport> {
+    let existing = if path.is_file() {
+        fs::read_to_string(path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if existing.contains("agx:") && existing.contains("mcp_servers:") {
+        return Ok(InitActionReport {
+            agent: "hermes".into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "already_configured".into(),
+            detail: "mcp_servers.agx already present".into(),
+        });
+    }
+    if existing.contains("mcp_servers:") {
+        return Ok(InitActionReport {
+            agent: "hermes".into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "skipped".into(),
+            detail: "mcp_servers already defined in config.yaml; add agx entry manually to preserve YAML layout".into(),
+        });
+    }
+    if dry_run {
+        return Ok(InitActionReport {
+            agent: "hermes".into(),
+            component: "mcp".into(),
+            target_path: path.display().to_string(),
+            status: "dry_run".into(),
+            detail: format!("would register mcp_servers.agx ({agx_bin} mcp)"),
+        });
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    let quoted_bin = serde_json::to_string(agx_bin).unwrap_or_else(|_| "\"agx\"".into());
+    updated.push_str(&format!(
+        "\nmcp_servers:\n  agx:\n    command: {quoted_bin}\n    args: [\"mcp\"]\n"
+    ));
+    backup_once(path)?;
+    atomic_write_str(path, &updated)?;
+    Ok(InitActionReport {
+        agent: "hermes".into(),
+        component: "mcp".into(),
+        target_path: path.display().to_string(),
+        status: "configured".into(),
+        detail: "added mcp_servers.agx to Hermes config.yaml".into(),
+    })
+}
+
 /// Auto-detect installed coding agents and configure agx MCP Server + lifecycle hooks non-destructively.
 /// Never touches native session/chat history files.
 pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
@@ -566,7 +734,105 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
         }
     }
 
-    // 6. Ensure ~/.agx/hooks/PreHandoff template exists
+    // 6. Google Antigravity
+    if allow("antigravity") {
+        let installed = home.join(".gemini/antigravity").is_dir()
+            || filter.as_deref() == Some("antigravity");
+        if installed {
+            detected_agents.push("antigravity".into());
+            if want_mcp {
+                actions.push(merge_json_mcp_server(
+                    "antigravity",
+                    &home.join(".gemini/antigravity/mcp_config.json"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // 7. OpenCode
+    if allow("opencode") {
+        let installed = home.join(".config/opencode").is_dir()
+            || home.join(".local/share/opencode").is_dir()
+            || filter.as_deref() == Some("opencode");
+        if installed {
+            detected_agents.push("opencode".into());
+            if want_mcp {
+                actions.push(merge_opencode_mcp(
+                    &home.join(".config/opencode/opencode.json"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // 8. Reasonix
+    if allow("reasonix") {
+        let installed = home.join(".reasonix").is_dir() || filter.as_deref() == Some("reasonix");
+        if installed {
+            detected_agents.push("reasonix".into());
+            if want_mcp {
+                actions.push(configure_toml_mcp_server(
+                    "reasonix",
+                    &home.join(".reasonix/config.toml"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // 9. Hermes Agent
+    if allow("hermes") {
+        let installed = home.join(".hermes").is_dir() || filter.as_deref() == Some("hermes");
+        if installed {
+            detected_agents.push("hermes".into());
+            if want_mcp {
+                actions.push(configure_hermes_yaml_mcp(
+                    &home.join(".hermes/config.yaml"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // 10. Cursor
+    if allow("cursor") {
+        let installed = home.join(".cursor").is_dir() || filter.as_deref() == Some("cursor");
+        if installed {
+            detected_agents.push("cursor".into());
+            if want_mcp {
+                actions.push(merge_json_mcp_server(
+                    "cursor",
+                    &home.join(".cursor/mcp.json"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // 11. Windsurf
+    if allow("windsurf") {
+        let installed =
+            home.join(".codeium/windsurf").is_dir() || filter.as_deref() == Some("windsurf");
+        if installed {
+            detected_agents.push("windsurf".into());
+            if want_mcp {
+                actions.push(merge_json_mcp_server(
+                    "windsurf",
+                    &home.join(".codeium/windsurf/mcp_config.json"),
+                    &agx_bin,
+                    opts.dry_run,
+                )?);
+            }
+        }
+    }
+
+    // Ensure ~/.agx/hooks/PreHandoff template exists
     if want_hooks && filter.is_none() {
         let pre_path = if cfg!(windows) {
             home.join(".agx/hooks/PreHandoff.ps1")

@@ -1,8 +1,8 @@
-use crate::adapters::{is_noise_cwd, AgentAdapter};
+use crate::adapters::{is_noise_cwd, open_sqlite_readonly, AgentAdapter};
 use crate::model::{NormalizedMessage, Session, SyncState};
 use anyhow::Result;
 use chrono::{DateTime, TimeZone, Utc};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -10,34 +10,6 @@ use std::path::{Path, PathBuf};
 
 /// Built-in read-only adapter for OpenCode (`~/.local/share/opencode/opencode.db`).
 pub struct OpenCodeAdapter;
-
-fn open_opencode_readonly(db_path: &Path) -> Result<Connection> {
-    if let Ok(conn) = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) {
-        let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
-        return Ok(conn);
-    }
-    let abs = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
-    let mut s = abs.to_string_lossy().replace('\\', "/");
-    if let Some(stripped) = s.strip_prefix("//?/") {
-        s = stripped.to_string();
-    }
-    let encoded = s
-        .replace('%', "%25")
-        .replace('?', "%3F")
-        .replace('#', "%23");
-    let uri = format!("file:{encoded}?immutable=1");
-    let conn = Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
-    Ok(conn)
-}
 
 fn opencode_db_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -207,7 +179,7 @@ impl AgentAdapter for OpenCodeAdapter {
             if !seen_db.insert(canon) {
                 continue;
             }
-            let Ok(conn) = open_opencode_readonly(&db_path) else {
+            let Ok(conn) = open_sqlite_readonly(&db_path) else {
                 continue;
             };
             let Ok(mut stmt) = conn.prepare(
@@ -428,7 +400,7 @@ impl AgentAdapter for OpenCodeAdapter {
             let raw = fs::read(db_path)?;
             return parse_legacy_opencode_json(&raw);
         }
-        let conn = open_opencode_readonly(db_path)?;
+        let conn = open_sqlite_readonly(db_path)?;
         parse_opencode_messages_with_conn(&conn, session_id)
     }
 

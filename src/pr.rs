@@ -101,6 +101,19 @@ pub fn generate_pr_attachment(
     md.push_str("### Summary\n\n");
     md.push_str(&format!("{summary}\n\n"));
 
+    let turn_summaries_raw: Vec<String> = cached
+        .map(|c| c.turn_summaries.clone())
+        .filter(|v| !v.is_empty())
+        .unwrap_or(offline.turn_summaries);
+    if !turn_summaries_raw.is_empty() {
+        md.push_str("### Turn-by-Turn Summary\n\n");
+        for ts in turn_summaries_raw.iter().take(20) {
+            let clean = redact_text(ts, &mut stats);
+            md.push_str(&format!("- {clean}\n"));
+        }
+        md.push('\n');
+    }
+
     if !decisions.is_empty() {
         md.push_str("### Key Decisions\n\n");
         for d in &decisions {

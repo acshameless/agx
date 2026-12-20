@@ -1,9 +1,7 @@
-use agx::adapters::{
-    discover_all_sessions, find_adapter, heuristic_summary, parse_messages_for_session,
-};
-use agx::config::{handoffs_dir, load_config, sanitize_host_id, save_config};
+use agx::adapters::{discover_all_sessions, find_adapter, parse_messages_for_session};
+use agx::config::{load_config, sanitize_host_id, save_config};
 use agx::distill::{distill_multi_session, write_distilled_output};
-use agx::env_diff::{collect_env_fingerprint, compute_env_diff, shorten_path};
+use agx::env_diff::shorten_path;
 use agx::fork::{
     checkout_branch, diff_refs, fork_session, link_child_session_to_branch, list_branches,
     load_branch, ForkBranchMeta,
@@ -12,12 +10,12 @@ use agx::pr::generate_pr_attachment;
 use agx::setup::{run_init, InitOptions};
 use agx::handoff::{
     auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, init_pre_handoff_hook,
-    launch_handoff_interactive, render_indexed_transcript, run_pre_handoff_hook, HandoffPack,
+    launch_handoff_interactive, render_indexed_transcript, HandoffPack,
 };
 use agx::hooks::{handle_hook_invocation, hook_snippet, hook_status, run_hook_worker};
 use agx::index::{SearchFilter, SearchIndex, SearchMode};
 use agx::mcp::{serve_stdio, sync_full_search_index, McpServerConfig};
-use agx::model::{EnvFingerprint, NormalizedMessage, Session, SyncState};
+use agx::model::{NormalizedMessage, Session, SyncState};
 use agx::schema::{
     schema_value, session_to_canonical, validate_canonical_session, AGENT_SESSION_SCHEMA_V1,
 };
@@ -127,6 +125,9 @@ enum Commands {
         /// Environment variable name holding E2EE passphrase
         #[arg(long)]
         passphrase_env: Option<String>,
+        /// Quick model preset for high-quality distillation: deepseek | ollama | openai
+        #[arg(long)]
+        distiller_preset: Option<String>,
         /// Distiller mode: offline | ollama | openai | http
         #[arg(long)]
         distiller_mode: Option<String>,
@@ -454,144 +455,14 @@ fn generate_sliced_handoff_pack(
     target_agent: &str,
     target_cwd: &str,
 ) -> Result<HandoffPack> {
-    let src_fp: EnvFingerprint = session
-        .env_fingerprint
-        .clone()
-        .unwrap_or_else(|| EnvFingerprint {
-            host: session.host.clone(),
-            agent: session.agent.clone(),
-            cwd_display: session.cwd.clone(),
-            ..Default::default()
-        });
-    let dst_fp = collect_env_fingerprint(&sanitize_host_id(target_host), target_agent, target_cwd);
-    let diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
-    let hook_result = run_pre_handoff_hook(session, target_agent, target_cwd, &diff);
-
-    let out_dir = handoffs_dir().join(agx::handoff::safe_handoff_dir_slug(&session.agent, &session.id));
-    fs::create_dir_all(&out_dir)?;
-    let transcript_md_path = out_dir.join("transcript.md");
-    let handoff_md_path = out_dir.join("handoff.md");
-    let latest_md_path = handoffs_dir().join("latest.md");
-
-    let transcript_md = render_indexed_transcript(session, msgs);
-    fs::write(&transcript_md_path, &transcript_md)?;
-
-    let summary = if !session.summary.is_empty() {
-        session.summary.clone()
-    } else {
-        heuristic_summary(session, msgs)
-    };
-
-    let mut md = String::new();
-    md.push_str("# agx Session Handoff Pack\n\n");
-    md.push_str(&format!(
-        "- **Source**: `{}` on `{}` (`{}`)\n",
-        session.agent, session.host, session.id
-    ));
-    md.push_str(&format!(
-        "- **Turn Range**: `{}..={}`\n",
-        turn_range[0], turn_range[1]
-    ));
-    md.push_str(&format!(
-        "- **Target**: `{target_agent}` on `{}` (`{target_cwd}`)\n",
-        dst_fp.host
-    ));
-    md.push_str(&format!("- **Generated**: `{}`\n", Utc::now().to_rfc3339()));
-    md.push_str(&format!(
-        "- **Full Indexed Transcript**: `{}`\n\n",
-        transcript_md_path.display()
-    ));
-
-    md.push_str("## 1. Summary & Context\n\n");
-    md.push_str(&format!("{summary}\n\n"));
-    if !session.touched_files.is_empty() {
-        md.push_str(&format!(
-            "- **Touched Files**: `{}`\n",
-            session.touched_files.join("`, `")
-        ));
-    }
-    if !session.used_tools.is_empty() {
-        md.push_str(&format!(
-            "- **Tools Used in Source**: `{}`\n",
-            session.used_tools.join("`, `")
-        ));
-    }
-    md.push('\n');
-
-    md.push_str("## 2. Environment Compatibility Diff\n\n");
-    if diff.critical.is_empty() && diff.warn.is_empty() && diff.info.is_empty() {
-        md.push_str("- Environments match closely (no critical/warn differences detected).\n\n");
-    } else {
-        for c in &diff.critical {
-            md.push_str(&format!("- **[CRITICAL]** {c}\n"));
-        }
-        for w in &diff.warn {
-            md.push_str(&format!("- **[WARN]** {w}\n"));
-        }
-        for i in &diff.info {
-            md.push_str(&format!("- **[INFO]** {i}\n"));
-        }
-        md.push('\n');
-    }
-
-    if hook_result.ran {
-        md.push_str("## 3. PreHandoff Hook Output\n\n");
-        md.push_str(&format!("- **Exit Code**: `{}`\n", hook_result.exit_code));
-        if !hook_result.stdout.is_empty() {
-            md.push_str(&format!("```\n{}\n```\n", hook_result.stdout));
-        }
-        if !hook_result.stderr.is_empty() {
-            md.push_str(&format!("Stderr:\n```\n{}\n```\n", hook_result.stderr));
-        }
-        md.push('\n');
-    }
-
-    md.push_str("## 4. Recent Conversation Tail\n\n");
-    let tail_start = msgs.len().saturating_sub(6);
-    for (idx, m) in msgs.iter().enumerate().skip(tail_start) {
-        let preview: String = m.text.trim().chars().take(420).collect();
-        md.push_str(&format!(
-            "- **Turn {} ({})**: {}\n",
-            turn_range[0] + idx,
-            m.role,
-            preview.replace('\n', " ")
-        ));
-    }
-    md.push_str("\n## 5. Instructions for Target Agent\n\n");
-    md.push_str(
-        "1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n",
-    );
-    md.push_str(
-        "2. Verify current local files on disk (git commit or uncommitted edits may have drifted).\n",
-    );
-    md.push_str(&format!(
-        "3. Read `{}` only for specific turns you need (use the Turn Index table at the top).\n",
-        transcript_md_path.display()
-    ));
-
-    fs::write(&handoff_md_path, &md)?;
-    fs::write(&latest_md_path, &md)?;
-
-    let pointer_prompt = format!(
-        "Please read `{}` to continue the handed-off {} session ({}, turns {}..={}).\n\
-         Check the Environment Compatibility Diff first, then ask or proceed with next steps.",
-        handoff_md_path.display(),
-        session.agent,
-        session.id,
-        turn_range[0],
-        turn_range[1]
-    );
-
-    Ok(HandoffPack {
-        handoff_md_path,
-        transcript_md_path,
-        latest_md_path,
-        target_agent: target_agent.to_string(),
-        target_cwd: target_cwd.to_string(),
-        diff,
-        hook_result,
-        pointer_prompt,
-    })
+    agx::handoff::generate_handoff_pack_with_messages(
+        session,
+        msgs,
+        Some(turn_range),
+        target_host,
+        target_agent,
+        target_cwd,
+    )
 }
 
 fn main() -> Result<()> {
@@ -762,6 +633,7 @@ fn main() -> Result<()> {
             e2ee,
             key_file,
             passphrase_env,
+            distiller_preset,
             distiller_mode,
             distiller_endpoint,
             distiller_model,
@@ -853,6 +725,36 @@ fn main() -> Result<()> {
             if let Some(pe) = passphrase_env {
                 cfg.e2ee.passphrase_env = pe;
                 changed = true;
+            }
+            if let Some(preset) = distiller_preset {
+                match preset.trim().to_ascii_lowercase().as_str() {
+                    "deepseek" => {
+                        cfg.distiller.mode = "openai".into();
+                        cfg.distiller.endpoint = "https://api.deepseek.com/v1/chat/completions".into();
+                        cfg.distiller.model = "deepseek-flash".into();
+                        cfg.distiller.api_key_env = "DEEPSEEK_API_KEY".into();
+                        changed = true;
+                    }
+                    "ollama" => {
+                        cfg.distiller.mode = "ollama".into();
+                        cfg.distiller.endpoint = "http://127.0.0.1:11434/api/chat".into();
+                        cfg.distiller.model = "qwen2.5:7b".into();
+                        cfg.distiller.api_key_env.clear();
+                        changed = true;
+                    }
+                    "openai" => {
+                        cfg.distiller.mode = "openai".into();
+                        cfg.distiller.endpoint = "https://api.openai.com/v1/chat/completions".into();
+                        cfg.distiller.model = "gpt-4o-mini".into();
+                        cfg.distiller.api_key_env = "OPENAI_API_KEY".into();
+                        changed = true;
+                    }
+                    other => {
+                        return Err(anyhow!(
+                            "Invalid distiller preset `{other}` (choose `deepseek`, `ollama`, or `openai`)"
+                        ));
+                    }
+                }
             }
             if let Some(dm) = distiller_mode {
                 let dml = dm.trim().to_ascii_lowercase();
@@ -1482,6 +1384,13 @@ fn main() -> Result<()> {
                         "  {glyph} [{:<11} {:<11}] {} ({})",
                         a.agent, a.component, a.detail, a.target_path
                     );
+                }
+                if cfg.distiller.mode.eq_ignore_ascii_case("offline") {
+                    println!(
+                        "\nTip: Enable high-quality auto-distillation (per-turn summaries, Decisions & Lessons):"
+                    );
+                    println!("  agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-flash");
+                    println!("  agx config --distiller-preset ollama     # uses local Ollama (qwen2.5:7b)");
                 }
             }
         }

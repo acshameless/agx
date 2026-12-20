@@ -12,10 +12,42 @@ pub mod reasonix;
 use crate::model::{CanonicalMessagesEnvelope, NormalizedMessage, Session, SyncState};
 use crate::store::{load_store, store_key};
 use anyhow::Result;
+use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
+
+/// Strictly read-only SQLite opener shared across SQLite-backed adapters (OpenCode, Hermes, etc.).
+/// Falls back to `immutable=1` URI when a WAL/SHM directory is read-only.
+pub fn open_sqlite_readonly(db_path: &Path) -> Result<Connection> {
+    if let Ok(conn) = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) {
+        let _ = conn.busy_timeout(Duration::from_millis(1500));
+        return Ok(conn);
+    }
+    let abs = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
+    let mut s = abs.to_string_lossy().replace('\\', "/");
+    if let Some(stripped) = s.strip_prefix("//?/") {
+        s = stripped.to_string();
+    }
+    let encoded = s
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23");
+    let uri = format!("file:{encoded}?immutable=1");
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let _ = conn.busy_timeout(Duration::from_millis(1500));
+    Ok(conn)
+}
 
 /// Pluggable read-only adapter trait for every supported AI coding agent.
 ///

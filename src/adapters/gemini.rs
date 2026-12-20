@@ -32,7 +32,10 @@ impl AgentAdapter for GeminiAdapter {
             if !chats_dir.is_dir() {
                 continue;
             }
-            for entry in fs::read_dir(chats_dir)?.flatten() {
+            let Ok(chat_entries) = fs::read_dir(chats_dir) else {
+                continue;
+            };
+            for entry in chat_entries.flatten() {
                 let path = entry.path();
                 if path.extension().and_then(|e| e.to_str()) != Some("json") {
                     continue;
@@ -62,7 +65,7 @@ impl AgentAdapter for GeminiAdapter {
                 if !include_noise && is_noise_cwd(&cwd) {
                     continue;
                 }
-                let msgs = self.parse_messages(&path).unwrap_or_default();
+                let msgs = self.parse_messages_bytes(raw.as_bytes()).unwrap_or_default();
                 let raw_title = msgs
                     .iter()
                     .find(|m| m.role == "user" && !m.text.trim().is_empty())
