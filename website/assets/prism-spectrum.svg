@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" fill="none">
   <defs>
-    <!-- Obsidian Studio Background -->
+    <!-- Warm Obsidian Studio Background -->
     <radialGradient id="bgGlow" cx="50%" cy="48%" r="58%">
-      <stop offset="0%" stop-color="#131926"/>
-      <stop offset="52%" stop-color="#090c12"/>
-      <stop offset="100%" stop-color="#05070b"/>
+      <stop offset="0%" stop-color="#1d1914"/>
+      <stop offset="52%" stop-color="#110f0c"/>
+      <stop offset="100%" stop-color="#090806"/>
     </radialGradient>
 
     <!-- Floor reflection gradient -->
     <linearGradient id="floorGrad" x1="0" y1="510" x2="0" y2="720" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0c1018" stop-opacity="0.95"/>
-      <stop offset="100%" stop-color="#05070b" stop-opacity="1"/>
+      <stop offset="0%" stop-color="#14110e" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#090806" stop-opacity="1"/>
     </linearGradient>
 
     <!-- Soft optical glow filters -->
@@ -85,19 +85,19 @@
 
     <!-- Prism Glass Facet Shading -->
     <linearGradient id="glassBody" x1="640" y1="148" x2="640" y2="516" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="42%" stop-color="#1e293b" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#0b111b" stop-opacity="0.62"/>
+      <stop offset="0%" stop-color="#fff8ec" stop-opacity="0.16"/>
+      <stop offset="42%" stop-color="#2a241d" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#120f0c" stop-opacity="0.62"/>
     </linearGradient>
     <linearGradient id="glassLeftFacet" x1="428" y1="516" x2="640" y2="148" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.06"/>
-      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="0%" stop-color="#c4b59d" stop-opacity="0.06"/>
+      <stop offset="60%" stop-color="#fff7ea" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#fff7ea" stop-opacity="0.34"/>
     </linearGradient>
     <linearGradient id="glassRightFacet" x1="640" y1="148" x2="852" y2="516" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
-      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.18"/>
+      <stop offset="0%" stop-color="#fff7ea" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#dfb06a" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#181410" stop-opacity="0.18"/>
     </linearGradient>
     <linearGradient id="edgeHighlight" x1="428" y1="516" x2="640" y2="148" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.25"/>
