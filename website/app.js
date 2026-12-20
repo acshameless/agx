@@ -9,9 +9,9 @@ const COPY = {
     heroCopy: "多 Agent 共用一座本地 Home。思考、记忆、技能与记录统一收口，随时检索、流转与交接。",
     heroCta: "三步上手",
     heroInstall: "下载二进制",
-    wbHint: "点击会话切换右侧逐轮摘要与决策，或切换标签预览 Handoff 与 MCP",
-    prismHeading: "多个 Agent，共用一座本地中枢",
-    prismDesc: "原生目录严格只读。所有 Agent 的思考、历史、决策与 SKILL 统一沉淀在 ~/.agx/，换工具或换电脑都能直接接着用。",
+    wbHint: "点击上方 6 个功能标签与内部选项，完整体验 agx 全部交互",
+    prismHeading: "自然、中枢、唯一",
+    prismDesc: "一束自然光经三棱镜分出赤橙黄绿青蓝紫；多 Agent 的思考、记忆、技能与记录，同样归于 ~/.agx/ 这座唯一本地中枢。",
     entryHumanTitle: "你的总控台",
     entryHumanBody: "运行 agx 纵览全机 Agent 的记录、逐轮摘要与技能，按 H 一键交接。",
     entryAgentTitle: "Agent 共享取用",
@@ -97,9 +97,9 @@ const COPY = {
     heroCopy: "A shared local home for all your agents. Unify thinking, memory, skills, and history.",
     heroCta: "Start in 3 steps",
     heroInstall: "Download",
-    wbHint: "Click any session to inspect turn summaries, or switch tabs for Handoff and MCP",
-    prismHeading: "Many agents. One shared home.",
-    prismDesc: "Native logs stay read-only. Thinking, history, decisions, and skills live together in ~/.agx/ across tools and machines.",
+    wbHint: "Explore all 6 interactive tabs and inner controls to preview every agx capability",
+    prismHeading: "Natural. Central. Singular.",
+    prismDesc: "Like natural white light dispersing cleanly through one prism—every agent's thinking, memory, skills, and history converge in ~/.agx/.",
     entryHumanTitle: "Your command desk",
     entryHumanBody: "Run agx to browse every agent's history, turn summaries, and skills, or press H to hand off.",
     entryAgentTitle: "Shared agent access",
@@ -241,6 +241,127 @@ const CONTEXT_ROWS = [
   }
 ];
 
+const SEARCH_PRESETS = [
+  {
+    id: "oauth",
+    query: "oauth refresh race",
+    mode: "BM25 + Vector (hybrid · 14ms)",
+    hits: [
+      { agent: "claude", cls: "c-claude", score: "0.94", session: "cc-auth-fix", turns: "Turns 9..11", snippet: "Introduced single-flight RefreshGuard<T> with 30s expiry skew to stop concurrent 401 refresh races." },
+      { agent: "codex", cls: "c-emerald", score: "0.78", session: "cx-jwt-test", turns: "Turns 4..6", snippet: "Added 50-goroutine stress test verifying exactly 1 upstream token exchange." }
+    ]
+  },
+  {
+    id: "sqlite",
+    query: "sqlite wal busy lock",
+    mode: "BM25 + Vector (hybrid · 11ms)",
+    hits: [
+      { agent: "codex", cls: "c-emerald", score: "0.96", session: "cx-billing-wal", turns: "Turns 2..5", snippet: "Moved remote embedding HTTP call outside SQLite write tx; P99 latency dropped 14x." },
+      { agent: "opencode", cls: "c-cyan", score: "0.81", session: "oc-retry-cap", turns: "Turns 1..2", snippet: "Added busy_timeout=5000ms and jittered backoff on transient lock contention." }
+    ]
+  },
+  {
+    id: "dns",
+    query: "coredns 5s timeout alpine",
+    mode: "BM25 + Vector (hybrid · 9ms)",
+    hits: [
+      { agent: "reasonix", cls: "c-violet", score: "0.97", session: "rx-k8s-dns", turns: "Turns 3..7", snippet: "Conntrack UDP race on parallel A/AAAA lookups; fixed with ndots:2 and single-request-reopen." },
+      { agent: "claude", cls: "c-claude", score: "0.72", session: "cc-helm-chart", turns: "Turns 12..13", snippet: "Updated deployment dnsConfig template across staging and prod clusters." }
+    ]
+  }
+];
+
+const HANDOFF_TARGETS = {
+  codex: {
+    name: "codex",
+    cls: "c-emerald",
+    cmd: "agx handoff cc-auth-fix --to codex --turns 4..12 --launch",
+    checks: [
+      { level: "OK", cls: "c-emerald", text: "Git repo matched ~/api-gateway (branch main, 0 dirty files)" },
+      { level: "OK", cls: "c-emerald", text: "Toolchain parity: rustc 1.84, cargo, docker detected" },
+      { level: "WARN", cls: "c-amber", text: "Source used MCP server `postgres_query`; verify ~/.codex/config.toml" },
+      { level: "OK", cls: "c-cyan", text: "Written ~/.agx/handoffs/cc-auth-fix/handoff.md + indexed transcript.md" }
+    ]
+  },
+  opencode: {
+    name: "opencode",
+    cls: "c-cyan",
+    cmd: "agx handoff cc-auth-fix --to opencode --turns 4..12 --launch",
+    checks: [
+      { level: "OK", cls: "c-emerald", text: "Git repo matched ~/api-gateway (HEAD f9c0487)" },
+      { level: "OK", cls: "c-emerald", text: "OpenCode MCP config already wired to local `agx mcp`" },
+      { level: "OK", cls: "c-emerald", text: "PreHandoff hook `.agx/hooks/pre-handoff.sh` exited 0" },
+      { level: "OK", cls: "c-cyan", text: "Context sliced to 9 core turns (1,180 tokens, 2 secrets scrubbed)" }
+    ]
+  },
+  claude: {
+    name: "claude-code",
+    cls: "c-claude",
+    cmd: "agx handoff rx-k8s-dns --to claude --launch",
+    checks: [
+      { level: "OK", cls: "c-emerald", text: "Cross-machine sync pulled from R2 (host: linux-dev -> mac-studio)" },
+      { level: "WARN", cls: "c-amber", text: "Path remapped /srv/k8s-netpol -> ~/k8s-netpol automatically" },
+      { level: "OK", cls: "c-emerald", text: "Client E2EE decrypted locally (XChaCha20-Poly1305 verified)" },
+      { level: "OK", cls: "c-cyan", text: "Ready to resume in Claude Code with full turn-by-turn summary" }
+    ]
+  }
+};
+
+const MCP_TOOLS = {
+  search: {
+    label: "search_sessions",
+    req: `opencode -> agx.search_sessions({ query: "oauth refresh race", mode: "hybrid", limit: 3 })`,
+    res: `{
+  "hits": [
+    { "session_id": "cc-auth-fix", "agent": "claude-code", "score": 0.94, "turns": 14,
+      "summary": "Fixed concurrent 401 token refresh race with single-flight RefreshGuard<T>" }
+  ]
+}`
+  },
+  read: {
+    label: "read_transcript_range",
+    req: `opencode -> agx.read_transcript_range({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11, redact: true })`,
+    res: `Turn 9  [USER]      Can RefreshGuard avoid holding the mutex across HTTP I/O?
+Turn 10 [ASSISTANT] Yes—use a tokio::sync::watch channel so waiters subscribe to one in-flight refresh.
+Turn 11 [ASSISTANT] Stress test passed: 50 parallel 401s triggered 1 refresh (420 tokens loaded, 0 secrets).`
+  },
+  handoff: {
+    label: "get_handoff",
+    req: `codex -> agx.get_handoff({ session_id: "cc-auth-fix", target_agent: "codex" })`,
+    res: `{
+  "env_diff": { "git_branch": "main", "clean": true, "missing_mcp": ["postgres_query"] },
+  "decisions": ["Single-flight RefreshGuard<T> with 30s expiry skew"],
+  "handoff_md": "~/.agx/handoffs/cc-auth-fix/handoff.md"
+}`
+  }
+};
+
+const SKILLS_MODES = {
+  skill: {
+    label: "Distill SKILL.md",
+    cmd: "$ agx distill --sessions cc-auth-fix,oc-retry-cap --format skill -o ./SKILL.md",
+    body: `# Skill: Resilient OAuth & Retry Guardrails
+- Always wrap token refresh behind a single-flight channel (30s expiry skew).
+- Cap exponential backoff at 60s with full random jitter to prevent retry storms.
+- Source: distilled from claude-code:cc-auth-fix + opencode:oc-retry-cap (0 secrets)`
+  },
+  pr: {
+    label: "PR Attachment",
+    cmd: "$ agx pr cc-auth-fix --turns 4..10 --copy",
+    body: `## Reasoning Context (agx)
+- Turn 4..6: Reproduced concurrent 401 refresh storm with 50 parallel requests
+- Turn 7..9: Evaluated mutex vs watch-channel single-flight; chose watch channel
+- Turn 10: Verified 1 upstream refresh under load · 2 API keys automatically redacted`
+  },
+  sync: {
+    label: "E2EE Sync",
+    cmd: "$ agx share cc-auth-fix --turns 4..10 --push",
+    body: `[1/3] Redact: scrubbed 2 credentials (OPENAI_API_KEY, DATABASE_URL)
+[2/3] Encrypt: XChaCha20-Poly1305 + Argon2id (domain-separated AAD)
+[3/3] Push S3/R2: uploaded hosts/mac-studio/cc-auth-fix.agx.enc (4.2 KB)`
+  }
+};
+
 const INSTALL_SNIPPETS = {
   macos: `# macOS (Apple Silicon)
 curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-darwin-arm64 -o /usr/local/bin/agx
@@ -260,8 +381,14 @@ agx init && agx`
 };
 
 let currentLang = "zh";
-let currentView = "context";
+let currentView = "hub";
 let currentRow = 0;
+let currentAgentFilter = "all";
+let currentSearchIdx = 0;
+let currentHandoffTarget = "codex";
+let currentForkMode = "diff";
+let currentMcpTool = "search";
+let currentSkillMode = "skill";
 let currentCap = "mcp";
 let currentOs = "macos";
 
@@ -270,18 +397,30 @@ function renderWorkbench() {
   const crumb = document.getElementById("wbCrumb");
   if (!screen || !crumb) return;
 
-  if (currentView === "context") {
-    crumb.textContent = "<hub>";
-    const rowsHtml = CONTEXT_ROWS.map((r, i) => `
+  if (currentView === "hub") {
+    crumb.textContent = "<hub · split-inspector>";
+    const filtered = currentAgentFilter === "all"
+      ? CONTEXT_ROWS
+      : CONTEXT_ROWS.filter((r) => r.agent === currentAgentFilter);
+    if (currentRow >= filtered.length) currentRow = 0;
+    const sel = filtered[currentRow] || CONTEXT_ROWS[0];
+    const filters = ["all", "claude", "opencode", "codex", "reasonix"];
+    const filterHtml = filters.map((f) => `
+      <button type="button" class="wb-pill ${f === currentAgentFilter ? "is-active" : ""}" data-filter="${f}">${f}</button>
+    `).join("");
+    const rowsHtml = filtered.map((r, i) => `
       <div class="wb-row ${i === currentRow ? "is-selected" : ""}" data-row="${i}">
         <span class="${r.cls}">${r.agent}</span>
         <span class="${r.syncCls}">${r.sync}</span>
         <span>${r.title}</span>
         <span class="c-muted">${r.time}</span>
       </div>`).join("");
-    const sel = CONTEXT_ROWS[currentRow];
     const turnsHtml = sel.turns.map((t) => `<li>${t}</li>`).join("");
     screen.innerHTML = `
+      <div class="wb-bar">
+        <span class="wb-bar-label">Agent:</span>
+        ${filterHtml}
+      </div>
       <div class="wb-split">
         <div class="wb-list">
           <div class="wb-row wb-head">
@@ -290,7 +429,7 @@ function renderWorkbench() {
           ${rowsHtml}
         </div>
         <div class="wb-inspector">
-          <div class="wb-ins-title">Conversation Summary (${sel.turns.length} turns)</div>
+          <div class="wb-ins-title">Conversation Summary (${sel.turns.length} turns · ${sel.dir})</div>
           <ul class="wb-ins-list">${turnsHtml}</ul>
           <div class="wb-ins-meta">
             <div><span class="c-amber">Decision:</span> ${sel.decision}</div>
@@ -298,43 +437,141 @@ function renderWorkbench() {
           </div>
         </div>
       </div>`;
+    screen.querySelectorAll(".wb-pill[data-filter]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentAgentFilter = el.getAttribute("data-filter");
+        currentRow = 0;
+        renderWorkbench();
+      });
+    });
     screen.querySelectorAll(".wb-row[data-row]").forEach((el) => {
       el.addEventListener("click", () => {
         currentRow = Number(el.getAttribute("data-row"));
         renderWorkbench();
       });
     });
+  } else if (currentView === "search") {
+    crumb.textContent = "<search · bm25+vector>";
+    const preset = SEARCH_PRESETS[currentSearchIdx];
+    const pillsHtml = SEARCH_PRESETS.map((p, i) => `
+      <button type="button" class="wb-pill ${i === currentSearchIdx ? "is-active" : ""}" data-search="${i}">"${p.query}"</button>
+    `).join("");
+    const hitsHtml = preset.hits.map((h) => `
+      <div class="wb-card">
+        <div class="wb-card-head">
+          <span><span class="${h.cls}">${h.agent}</span> · ${h.session}</span>
+          <span class="c-emerald">score ${h.score} · ${h.turns}</span>
+        </div>
+        <div>${h.snippet}</div>
+      </div>`).join("");
+    screen.innerHTML = `
+      <div class="wb-bar">
+        <span class="wb-bar-label">Query:</span>
+        ${pillsHtml}
+      </div>
+      <div class="c-muted" style="font-size:0.75rem;margin-bottom:0.55rem">$ agx search "${preset.query}" --limit 5  ·  ${preset.mode}</div>
+      <div class="wb-diff-grid">${hitsHtml}</div>`;
+    screen.querySelectorAll(".wb-pill[data-search]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentSearchIdx = Number(el.getAttribute("data-search"));
+        renderWorkbench();
+      });
+    });
   } else if (currentView === "handoff") {
-    crumb.textContent = "<handoff>";
-    const sel = CONTEXT_ROWS[currentRow];
+    crumb.textContent = "<handoff · envdiff>";
+    const target = HANDOFF_TARGETS[currentHandoffTarget];
+    const pillsHtml = Object.keys(HANDOFF_TARGETS).map((k) => `
+      <button type="button" class="wb-pill ${k === currentHandoffTarget ? "is-active" : ""}" data-target="${k}">-> ${HANDOFF_TARGETS[k].name}</button>
+    `).join("");
+    const checksHtml = target.checks.map((c) => `
+      <div><span class="${c.cls}">[${c.level}]</span> ${c.text}</div>
+    `).join("");
     screen.innerHTML = `
-      <div><span class="c-cyan">Source:</span> ${sel.agent} · ${sel.dir}</div>
-      <div><span class="c-emerald">Target:</span> codex (matched local repo on mac-studio)</div>
-      <div class="wb-preview">
-        <div><span class="c-emerald">[OK]</span> Git repo matched · branch main · clean working tree</div>
-        <div><span class="c-amber">[WARN]</span> Source used MCP tool <code>postgres_query</code></div>
-        <div><span class="c-cyan">Ready:</span> ~/.agx/handoffs/${sel.agent}__session/handoff.md</div>
-      </div>`;
+      <div class="wb-bar">
+        <span class="wb-bar-label">Target:</span>
+        ${pillsHtml}
+      </div>
+      <div><span class="c-cyan">$</span> ${target.cmd}</div>
+      <div class="wb-preview">${checksHtml}</div>`;
+    screen.querySelectorAll(".wb-pill[data-target]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentHandoffTarget = el.getAttribute("data-target");
+        renderWorkbench();
+      });
+    });
+  } else if (currentView === "fork") {
+    crumb.textContent = "<fork & diff>";
+    const pillsHtml = `
+      <button type="button" class="wb-pill ${currentForkMode === "diff" ? "is-active" : ""}" data-fork="diff">Side-by-Side Diff</button>
+      <button type="button" class="wb-pill ${currentForkMode === "tree" ? "is-active" : ""}" data-fork="tree">Branch Lineage</button>
+    `;
+    const bodyHtml = currentForkMode === "diff"
+      ? `<div class="wb-diff-grid">
+          <div class="wb-card">
+            <div class="wb-card-head"><span class="c-cyan">try-jwt (opencode)</span><span class="c-muted">forked @ turn 8</span></div>
+            <div><span class="c-emerald">+</span> Stateless short-lived JWT (15m) + Redis revoke list</div>
+            <div><span class="c-amber">~</span> Zero DB reads on hot path; needs Redis HA</div>
+          </div>
+          <div class="wb-card">
+            <div class="wb-card-head"><span class="c-emerald">try-session (codex)</span><span class="c-muted">forked @ turn 8</span></div>
+            <div><span class="c-emerald">+</span> Opaque cookie + single-flight RefreshGuard&lt;T&gt;</div>
+            <div><span class="c-cyan">★</span> Chosen: instant revocation with zero extra infra</div>
+          </div>
+        </div>`
+      : `<pre class="wb-code-block">claude-code:cc-auth-fix (Turns 1..8 — Root cause identified)
+ ├── fork/try-jwt      [opencode]  -> 4 turns · stateless JWT prototype
+ └── fork/try-session  [codex]     -> 5 turns · RefreshGuard&lt;T&gt; (merged)</pre>`;
+    screen.innerHTML = `
+      <div class="wb-bar">
+        <span class="wb-bar-label">View:</span>
+        ${pillsHtml}
+      </div>
+      <div class="c-muted" style="font-size:0.75rem">$ agx diff try-jwt try-session</div>
+      ${bodyHtml}`;
+    screen.querySelectorAll(".wb-pill[data-fork]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentForkMode = el.getAttribute("data-fork");
+        renderWorkbench();
+      });
+    });
   } else if (currentView === "mcp") {
-    crumb.textContent = "<mcp · stdio>";
+    crumb.textContent = "<mcp · json-rpc stdio>";
+    const tool = MCP_TOOLS[currentMcpTool];
+    const pillsHtml = Object.keys(MCP_TOOLS).map((k) => `
+      <button type="button" class="wb-pill ${k === currentMcpTool ? "is-active" : ""}" data-mcp="${k}">${MCP_TOOLS[k].label}</button>
+    `).join("");
     screen.innerHTML = `
-      <div><span class="c-cyan">opencode</span> -&gt; <span class="c-emerald">agx.search_sessions</span>({ query: "oauth refresh race" })</div>
-      <div class="c-muted">  -&gt; hit: claude-code:cc-auth-fix (score 0.94, 14 turns)</div>
-      <div style="margin-top:0.5rem"><span class="c-emerald">agx.read_transcript_range</span>({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11 })</div>
-      <div class="wb-preview">
-        <div><strong>Turn 10 · ASSISTANT</strong>: Finalized RefreshGuard&lt;T&gt; with single-flight lock and 30s skew.</div>
-        <div><span class="c-emerald">Loaded:</span> 3 redacted turns (420 tokens) instead of 180KB raw JSONL.</div>
-      </div>`;
+      <div class="wb-bar">
+        <span class="wb-bar-label">MCP Tool:</span>
+        ${pillsHtml}
+      </div>
+      <div style="font-size:0.78rem"><span class="c-cyan">Call:</span> ${tool.req}</div>
+      <pre class="wb-code-block">${tool.res}</pre>`;
+    screen.querySelectorAll(".wb-pill[data-mcp]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentMcpTool = el.getAttribute("data-mcp");
+        renderWorkbench();
+      });
+    });
   } else {
-    crumb.textContent = "<share & pr>";
+    crumb.textContent = "<skills · pr · e2ee sync>";
+    const mode = SKILLS_MODES[currentSkillMode];
+    const pillsHtml = Object.keys(SKILLS_MODES).map((k) => `
+      <button type="button" class="wb-pill ${k === currentSkillMode ? "is-active" : ""}" data-skill="${k}">${SKILLS_MODES[k].label}</button>
+    `).join("");
     screen.innerHTML = `
-      <div><span class="c-cyan">$</span> agx pr cc-auth-fix --turns 4..10 --copy</div>
-      <div class="c-emerald">Copied redacted PR attachment (7/14 turns, 2 secrets scrubbed)</div>
-      <div class="wb-preview">
-        <div><strong>## Reasoning Context (agx)</strong></div>
-        <div><span class="c-emerald">Turns:</span> 1. Reproduced 401 race -&gt; 2. Added RefreshGuard&lt;T&gt; -&gt; 3. 50 concurrent tests passed</div>
-        <div><span class="c-amber">Decision:</span> Single-flight lock with 30s skew · Zero secrets leaked</div>
-      </div>`;
+      <div class="wb-bar">
+        <span class="wb-bar-label">Action:</span>
+        ${pillsHtml}
+      </div>
+      <div class="c-emerald" style="font-size:0.78rem">${mode.cmd}</div>
+      <pre class="wb-code-block">${mode.body}</pre>`;
+    screen.querySelectorAll(".wb-pill[data-skill]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentSkillMode = el.getAttribute("data-skill");
+        renderWorkbench();
+      });
+    });
   }
 }
 
@@ -435,6 +672,7 @@ document.querySelectorAll(".step-copy").forEach((btn) => {
 const wb = document.getElementById("workbench");
 if (wb) {
   wb.addEventListener("keydown", (e) => {
+    if (currentView !== "hub") return;
     if (e.key === "j" || e.key === "ArrowDown") {
       currentRow = (currentRow + 1) % CONTEXT_ROWS.length;
       renderWorkbench();

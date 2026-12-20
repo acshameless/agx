@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261220d">
+  <link rel="stylesheet" href="./styles.css?v=20261220e">
 </head>
 <body>
   <header class="site-header" id="siteHeader">
@@ -40,7 +40,7 @@
   <main id="top">
     <section class="hero" id="heroStage">
       <div class="hero-media" aria-hidden="true">
-        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220d" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
+        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220e" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
         <div class="hero-vignette"></div>
       </div>
       <div class="container hero-inner">
@@ -59,10 +59,12 @@
               <span class="wb-sub">agent home &amp; hub</span>
             </div>
             <div class="wb-tabs" role="tablist" aria-label="TUI views">
-              <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="context">Hub</button>
+              <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="hub">Hub</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="search">Search</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="handoff">Handoff</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="fork">Fork &amp; Diff</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="mcp">MCP</button>
-              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="pr">Share &amp; PR</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="skills">Skills &amp; Sync</button>
             </div>
             <div class="wb-meta">mac-studio · all agents · sync:s3</div>
           </div>
@@ -71,7 +73,7 @@
 
           <div class="wb-footer">
             <span class="wb-crumb" id="wbCrumb">&lt;hub&gt;</span>
-            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击会话切换右侧逐轮摘要与决策，或切换标签预览 Handoff 与 MCP</span>
+            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击上方 6 个功能标签与内部选项，完整体验 agx 全部交互</span>
           </div>
         </div>
       </div>
@@ -81,12 +83,12 @@
       <div class="container">
         <div class="prism-stage">
           <div class="prism-frame">
-            <img class="prism-img" id="prismImg" src="./assets/context-prism.jpg?v=20261220d" alt="Multiple optical agent streams converging through a glass prism into one unified hub" width="1280" height="720" loading="lazy" decoding="async">
+            <img class="prism-img" id="prismImg" src="./assets/prism-spectrum.svg?v=20261220e" alt="A single beam of natural white light dispersing through a crystal glass prism into a seven-color spectrum" width="1280" height="720" loading="lazy" decoding="async">
             <div class="prism-fade" aria-hidden="true"></div>
           </div>
           <div class="prism-caption">
-            <h2 data-i18n="prismHeading">多个 Agent，共用一座本地中枢</h2>
-            <p class="section-desc" data-i18n="prismDesc">原生目录严格只读。所有 Agent 的思考、历史、决策与 SKILL 统一沉淀在 ~/.agx/，换工具或换电脑都能直接接着用。</p>
+            <h2 data-i18n="prismHeading">自然、中枢、唯一</h2>
+            <p class="section-desc" data-i18n="prismDesc">一束自然光经三棱镜分出赤橙黄绿青蓝紫；多 Agent 的思考、记忆、技能与记录，同样归于 ~/.agx/ 这座唯一本地中枢。</p>
           </div>
         </div>
 
@@ -263,6 +265,6 @@
     </div>
   </footer>
 
-  <script src="./app.js?v=20261220d"></script>
+  <script src="./app.js?v=20261220e"></script>
 </body>
 </html>
