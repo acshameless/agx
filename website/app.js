@@ -1,221 +1,205 @@
 const COPY = {
   zh: {
-    navScenarios: "核心场景",
+    navQuickstart: "三步上手",
     navWorkflow: "核心能力",
-    navStorage: "存储与加密",
-    navInstall: "安装",
-    navSpec: "开放规范",
-    heroTitle: "跨 Agent 统一你的工程推理上下文",
-    heroCopy: "面向多 Agent 编程时代的共享上下文总线。单一 Rust 静态二进制，在 Claude Code、Codex、Cline、Kiro 与 Gemini CLI 之间检索、蒸馏、分叉、加密并流转你的工程推理资产。",
-    heroCta: "开始使用 agx",
-    prismHeading: "五种 Agent，一条共享大脑总线",
-    prismDesc: "今天 agx 帮你管好、传好每一次 AI 编程推理；明天它是你所有 Coding Agent 背后的通用上下文交换层。",
-    scHeading: "从翻找历史，到让上下文自由流转",
-    scDesc: "真正高价值的不是聊天记录本身，而是推理脉络在不同设备、不同模型与团队成员之间的无缝接力。",
-    sc1Title: "跨设备无感接力",
-    sc1Body: "白天在公司 Linux 用 Claude Code 排查 K8s 网络问题，回家打开 MacBook 或 Windows，一键 Handoff 自动匹配本地代码仓并列出环境差异，无缝接着干。",
-    sc2Title: "跨 Agent 接力棒与模型套利",
-    sc2Body: "用 Claude Code 定位根因，配额告急或进入大批量重构时按 Tab 切给 Codex 写代码，再交由 Gemini CLI 或 Kiro 做长上下文全仓 Review，打破单厂商锁定。",
-    sc3Title: "团队级活的排障剧本",
-    sc3Body: "将棘手生产事故的排查过程脱敏后共享到团队 R2 / S3 或私有 Git，值班同事拉取后带着 EnvDiff 直接在自己机器复现与修复，不再重头踩坑。",
-    sc4Title: "代码评审的思维链附件",
-    sc4Body: "提交 PR 时附带按轮次裁剪的推理归档，Reviewer 不只看冷冰冰的 git diff，更能一眼看清为什么放弃方案 A 以及边界条件是如何验证的。",
-    sc5Title: "跨项目工程记忆回溯",
-    sc5Body: "半年后遇到似曾相识的 SQLite WAL 锁冲突或 OAuth 竞态，离线混合检索秒级找回当时的完整推理与解法，一键蒸馏为团队 SKILL.md。",
-    sc6Title: "Agent 自主跨工具回忆",
-    sc6Body: "将 agx 注册为本地 MCP Server，在 Codex 里直接询问昨天在 Claude Code 定下的接口方案，Agent 按需精准召回对应 Turn，共享你的工程记忆。",
-    wbHint: "点击列表行实时预览 Decisions 与 Lessons，或切换标签体验跨 Agent Handoff 与 MCP 召回",
-    wfHeading: "超越历史记录，构建跨工具记忆总线",
-    wfDesc: "会话只是原始载体，真正有价值的是决策、教训、分支路径与可复用的工程知识。agx 让每一次推理都能被下一个 Agent 精准继承。",
-    capMcp: "MCP 跨工具记忆",
+    navStorage: "同步与隐私",
+    navInstall: "下载安装",
+    heroTitle: "所有 AI 编程 Agent 的共享记忆与交接台",
+    heroCopy: "不接管 Agent，不改动原生日志。在终端秒查全部历史与逐轮摘要，一键跨工具交接，并通过 MCP 让任意 Agent 自主回忆。",
+    heroCta: "30 秒上手",
+    wbHint: "点击左侧任意会话，右侧实时展示逐轮摘要列表与 Decisions / Lessons",
+    qsHeading: "三步上手，平时零打扰",
+    qsDesc: "单一 Rust 静态二进制，无需数据库或常驻服务。安装后三行命令即可把整机 Agent 接入共享记忆。",
+    qs1Title: "一键接入本机全部 Agent",
+    qs1Body: "自动检测 Claude Code、Codex、OpenCode、Reasonix、Hermes、Antigravity、Cline、Kiro、Gemini、Cursor、Windsurf，备份原配置后无损注册 MCP 与钩子。",
+    qs2Title: "配置高速模型解锁王牌蒸馏",
+    qs2Body: "推荐接入低价云端模型（如 deepseek-flash）或本地 Ollama，每次对话自动提取逐轮摘要列表、Decisions 与 Lessons；断网自动回退离线引擎。",
+    qs3Title: "双入口随时检索、交接与回忆",
+    qs3Body: "运行 agx 打开终端工作台秒查跨工具历史并一键 Handoff，或直接在任意 Agent 里提问，由它调用 agx mcp 精准召回历史轮次。",
+    prismHeading: "全主流 Agent，同一套本地上下文记忆",
+    prismDesc: "持续覆盖所有主流编程 Agent。原生目录严格只读，无论你在哪个工具或哪台电脑开工，推理脉络始终找得到、接得上、带得走。",
+    entryHumanTitle: "人主动操作：高密度终端工作台",
+    entryHumanBody: "不用翻十几个目录猜标题。打开 agx 即按工作区汇总全部历史，右侧直接浏览逐轮对话摘要列表与关键决策，按 H 生成带环境差异检查的 Handoff 包切给下一个 Agent。",
+    entryAgentTitle: "Agent 自主调用：本地 MCP 记忆服务",
+    entryAgentBody: "平时无需手动打开 agx。任务结束钩子自动蒸馏沉淀；你在 Codex、OpenCode 或 Claude Code 里直接询问昨天的接口方案，Agent 自动通过 MCP 按轮次精准取回上下文。",
+    wfHeading: "核心工作流，一行命令直达",
+    wfDesc: "个人多机无感接力，也支持按轮次脱敏分享给朋友或附带到代码评审。",
+    capMcp: "MCP 跨工具回忆",
+    capDistill: "逐轮摘要与蒸馏",
     capHandoff: "跨 Agent 交接",
-    capFork: "分叉与时间旅行",
-    capDistill: "离线检索与蒸馏",
-    stHeading: "数据主权与零知识同步",
-    stDesc: "agx 对所有原生 Agent 目录保持严格只读。共享采用显式授权，离开本机前自动完成密钥脱敏、按轮次裁剪与 XChaCha20-Poly1305 客户端加密。",
-    thBackend: "同步后端",
-    thTargets: "支持媒介",
-    thIsolation: "隔离与架构",
-    thSetup: "配置命令",
-    stLocalTarget: "iCloud Drive、Dropbox、OneDrive、Syncthing、NAS (SMB/NFS)",
-    stLocalIso: "按 hosts/<host_id>/ 分目录原子写入，天然零冲突",
-    stS3Target: "AWS S3、Cloudflare R2、MinIO、Backblaze B2、阿里云 OSS",
-    stS3Iso: "内置纯 Rust AWS SigV4 客户端与离线本地缓存，零外部依赖",
-    stGitTarget: "GitHub、GitLab、Gitea 任意私有仓库",
-    stGitIso: "分层 .gitignore 白名单与每主机永久分支 host/<id>",
-    p1Title: "严格只读原生目录",
-    p1Body: "绝不改写 ~/.claude、~/.codex、~/.cline、~/.kiro 与 ~/.gemini 原件，所有索引、分叉与元数据均隔离在 ~/.agx/。",
-    p2Title: "全后端 Pre-Push 脱敏",
-    p2Body: "自动擦除 GitHub PAT、API Key、AWS AKIA、PEM 私钥与数据库连接凭据，并智能裁剪超大工具输出与 Base64 图像。",
-    p3Title: "零知识加密与按轮裁剪",
-    p3Body: "支持 XChaCha20-Poly1305 端到端加密，并可仅分享指定轮次范围（如 8..16），云端与团队只看到你想交付的精华。",
-    inHeading: "单一静态二进制，开箱即用",
-    inDesc: "支持 macOS、Linux 与 Windows，无需任何运行时依赖，下载即可启动 TUI 或注册为 MCP Server。",
-    releasesBtn: "前往 GitHub Releases",
-    spHeading: "开放规范与声明式扩展",
-    spBody: "agx 发布 Draft 2020-12 开放 JSON Schema，任何工具只需一份声明式 TOML 即可接入统一的检索、蒸馏、同步与交接工作流，无需重新编译。",
-    spPt1: "内置五大适配器：Claude Code、OpenAI Codex、Cline CLI、Kiro、Gemini CLI",
-    spPt2: "在 ~/.agx/adapters/ 放置 TOML 配置即可接入 Cursor、Windsurf、Aider、OpenCode",
-    spPt3: "MIT 开源协议，完整源码与架构文档公开",
-    footerTag: "MIT License · 属于开发者的本地优先上下文引擎",
-    footArch: "架构设计",
-    footAdapter: "适配器指南",
+    capShare: "脱敏分享与 PR 附件",
     copyBtn: "复制",
     copiedBtn: "已复制",
+    stHeading: "个人多机同步与隐私防线",
+    stDesc: "数据完全留在你自己的存储中。默认仅本机可见，显式共享前自动完成密钥脱敏、按轮次裁剪与 XChaCha20-Poly1305 客户端加密。",
+    thBackend: "同步后端",
+    thTargets: "支持媒介",
+    thIsolation: "隔离方式",
+    thSetup: "配置命令",
+    stLocalTarget: "iCloud Drive、Dropbox、OneDrive、Syncthing、NAS",
+    stLocalIso: "按 hosts/<host_id>/ 分目录原子写入，零冲突",
+    stS3Target: "AWS S3、Cloudflare R2、MinIO、Backblaze B2、OSS",
+    stS3Iso: "内置纯 Rust SigV4 客户端与离线本地缓存",
+    stGitTarget: "GitHub、GitLab、Gitea 任意私有仓库",
+    stGitIso: "白名单隔离与每主机永久分支 host/<id>",
+    p1Title: "原生目录严格只读",
+    p1Body: "绝不改写任何 Agent 原生日志与 SQLite 库，所有索引、摘要、分支与同步缓存均隔离在 ~/.agx/。",
+    p2Title: "全链路密钥自动脱敏",
+    p2Body: "同步正文、meta.json、PR 附件、SKILL.md 与出站模型请求统一擦除 API Key、PAT、JWT、AWS 凭据与数据库密码。",
+    p3Title: "客户端零知识加密",
+    p3Body: "支持 XChaCha20-Poly1305 与 Argon2id 客户端加密（含 AAD 域分离校验）及 --turns 按轮裁剪，云端只存密文。",
+    inHeading: "下载单一静态二进制",
+    inDesc: "支持 macOS、Linux 与 Windows，零外部运行时依赖。也支持在 ~/.agx/adapters/ 放置 TOML 配置扩展任意新 Agent。",
+    releasesBtn: "查看全部版本 (GitHub Releases)",
+    footerTag: "MIT License · 面向多 Agent 开发者的本地上下文与记忆引擎",
+    footArch: "架构设计",
+    footAdapter: "适配器指南",
     caps: {
       mcp: {
-        title: "让正在运行的 Agent 自主回忆你在其他工具里的工作",
-        body: "将 agx 注册为本地 MCP Server，在 Codex 里直接询问昨天在 Claude Code 中敲定的接口方案，Agent 自动检索并按需读取精准轮次，无需手动翻日志。",
+        title: "让任意 Agent 自主跨工具回忆历史决策",
+        body: "跑一次 agx init，所有本机主流 Agent 自动接上本地 MCP 服务。当你在 Codex 或 OpenCode 里写代码时，直接提问即可精准召回昨天在 Claude Code 定下的方案。",
         points: [
-          "提供 search_sessions、get_handoff、read_transcript_range 与 list_branches 工具",
-          "完全本地 stdio 通信，支持按 workspace 限定查询范围",
-          "按 Turn 范围按需读取，避免撑爆当前上下文窗口"
+          "通过标准 stdio JSON-RPC 2.0 暴露 search_sessions、get_handoff 与 read_transcript_range",
+          "默认自动脱敏并按轮次精确加载，不把数百 KB 原始日志塞进窗口",
+          "支持 Claude Code、Codex、OpenCode、Reasonix、Hermes、Antigravity、Cursor、Windsurf 等 11+ 工具一键接入"
         ],
-        label: "Local MCP Server",
-        code: `# 启动本地 MCP Server\nagx mcp --workspace ~/code/api-server\n\n# 在 Claude Code / Codex / Cline MCP 配置中接入\n{\n  "mcpServers": {\n    "agx": { "command": "agx", "args": ["mcp"] }\n  }\n}`
-      },
-      handoff: {
-        title: "带着环境差异，从任意 Agent 交接给任意 Agent",
-        body: "在公司 Linux 用 Claude Code 定位到根因，回家在 macOS 用 Codex 继续重构。agx 自动生成四维隐私安全 EnvDiff 与带行号索引的 transcript.md，防止路径与 MCP 幻觉。",
-        points: [
-          "自动匹配目标机器本地 Git 仓库锚点与相对目录",
-          "标出缺失且曾被调用的 MCP 服务、分支偏移与脏文件",
-          "支持自定义 PreHandoff 兼容性检查脚本并安全交互启动"
-        ],
-        label: "Cross-Agent Handoff",
-        code: `# 生成交接包并切换目标 Agent 为 Codex\nagx handoff cc-auth-fix --to codex --launch\n\n# 输出文件\n~/.agx/handoffs/claude-code__cc-auth-fix/handoff.md\n~/.agx/handoffs/claude-code__cc-auth-fix/transcript.md`
-      },
-      fork: {
-        title: "像使用 Git 一样对 AI 推理过程做分叉与对比",
-        body: "从任意节点的第 N 轮分叉出平行分支，分别交给不同模型探索实现方案，再通过 agx diff 对比两条分支的推理结论与改动文件。",
-        points: [
-          "全部分支元数据保存在 ~/.agx/forks/，原生目录零写入",
-          "支持 @turn 时间旅行，回退到关键决策点重新出发",
-          "一键生成带分支谱系的交接包，清楚追溯源上下文"
-        ],
-        label: "Fork & Diff",
-        code: `# 从第 8 轮分叉出两条并行探索分支\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex\nagx fork cc-auth-fix --from-turn 8 --name try-session --to claude-code\n\n# 对比两条分支的推理决策与文件差异\nagx diff try-jwt try-session`
+        label: "MCP Memory Server",
+        code: `# 一键自动检测本机 Agent 并注册 agx MCP 与钩子\nagx init\n\n# 也可手动启动本地 MCP 服务（限定工作区）\nagx mcp --workspace /path/to/repo`
       },
       distill: {
-        title: "零网络离线混合检索，将排障经验沉淀为 SKILL.md",
-        body: "内置 SQLite FTS5 BM25 全文索引与本地 256 维确定性语义检索，任务结束通过 Hook 自动提取 Decisions 与 Lessons，并可将多条高质量记录蒸馏为团队 Runbook。",
+        title: "每次对话自动提取逐轮摘要列表，一键沉淀 SKILL.md",
+        body: "配好高速云端模型（如 deepseek-flash）或本地 Ollama，任务结束自动提炼逐轮对话摘要列表、Decisions 与 Lessons；无需重翻聊天记录，还能把多次排障蒸馏为团队 SKILL.md。",
         points: [
-          "默认 100% 离线运行，无强制 API 依赖；显式配置时可选接入外部模型",
-          "支持 Claude Code Stop、Cline TaskComplete 与 Codex 生命周期 Hook",
-          "一键导出结构化 SKILL.md 或团队故障排查手册"
+          "支持 --distiller-preset deepseek | ollama | openai 一键配置模型",
+          "所有出站请求先做密钥脱敏，断网或超时自动静默回退离线引擎",
+          "内置 SQLite FTS5 BM25 与向量混合检索，支持跨语种语义召回"
         ],
-        label: "Hybrid Search & Distill",
-        code: `# 离线混合检索历史工程经验\nagx search "postgres deadlock retry" --limit 5\n\n# 将多条排障记录蒸馏为可复用 Skill\nagx distill --sessions cc-pg-01,cx-pg-04 --format skill --output ./pg-deadlock/SKILL.md`
+        label: "Per-Turn Summary & Distill",
+        code: `# 一键开启 DeepSeek / Ollama 高质量自动蒸馏\nagx config --distiller-preset deepseek\n\n# 跨全部 Agent 混合检索历史经验\nagx search "retry backoff jitter" --limit 5\n\n# 将多条排障记录蒸馏为可复用 SKILL.md\nagx distill --sessions cc-01,oc-04 \\\n  --format skill --output ./SKILL.md`
+      },
+      handoff: {
+        title: "带四维 EnvDiff 的跨工具与跨设备无损交接",
+        body: "用 Claude Code 定位根因，切给 Codex 重构，再交由 OpenCode 或 Reasonix 补测试。agx 自动比对路径、Git 分支、工具链与 MCP 差异，防止新 Agent 盲目覆盖代码。",
+        points: [
+          "自动匹配本地仓库路径并生成行号索引只读 transcript.md",
+          "支持按轮次交接（--turns 4..12）或从第 N 轮分叉平行探索（agx fork）",
+          "支持自定义 PreHandoff 钩子完成环境预检"
+        ],
+        label: "Cross-Agent Handoff",
+        code: `# 将 Claude Code 会话无损交接给 Codex 并启动\nagx handoff cc-auth-fix --to codex --launch\n\n# 或从第 8 轮分叉出平行分支对比实现\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode\nagx diff try-jwt try-session`
+      },
+      share: {
+        title: "个人多机加密同步，随时脱敏分享给朋友或贴入 PR",
+        body: "支持 Local/NAS、S3/R2、Git 三端存储。给自己用可开端到端加密；分享给朋友或贴到 PR 时，自动脱敏并只裁剪核心排查轮次。",
+        points: [
+          "agx pr 一键生成带逐轮摘要、决策与教训的 GitHub Markdown 附件",
+          "正文与 meta.json 全链路脱敏，杜绝 API Key、JWT 与数据库密码外泄",
+          "支持 --turns S..E 精细裁剪，只共享精华排查片段"
+        ],
+        label: "Redacted Share & PR",
+        code: `# 生成脱敏 PR 思维链附件并复制到剪贴板\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# 开启客户端 E2EE 并仅同步指定轮次\nagx config --e2ee true --passphrase-env AGX_E2EE_PASSPHRASE\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
   },
   en: {
-    navScenarios: "Scenarios",
-    navWorkflow: "Capabilities",
-    navStorage: "Storage & Privacy",
+    navQuickstart: "Quickstart",
+    navWorkflow: "Workflows",
+    navStorage: "Sync & Privacy",
     navInstall: "Install",
-    navSpec: "Open Spec",
-    heroTitle: "Unify your reasoning context across every coding agent.",
-    heroCopy: "The shared context bus for AI coding agents. One static Rust binary to search, distill, fork, encrypt, and move your reasoning assets across Claude Code, Codex, Cline, Kiro, and Gemini CLI.",
-    heroCta: "Install agx",
-    prismHeading: "Five agents, one shared context bus",
-    prismDesc: "Today agx organizes and transfers every coding trail cleanly. Tomorrow it serves as the shared memory bus behind all your AI coding agents.",
-    scHeading: "From digging through logs to fluid context handoffs",
-    scDesc: "Raw chat logs fade fast. Real value comes when reasoning moves freely across machines, models, and teammates.",
-    sc1Title: "Cross-machine relay",
-    sc1Body: "Investigate a Kubernetes network bug in Claude Code on Linux at work, then run Handoff on macOS or Windows at home with automatic repo matching and EnvDiff.",
-    sc2Title: "Model and agent relay",
-    sc2Body: "Use Claude Code for root-cause analysis, switch to Codex with Tab for heavy refactoring, and hand off to Gemini CLI or Kiro for full-repo review with zero vendor lock-in.",
-    sc3Title: "Living team runbooks",
-    sc3Body: "Share redacted incident investigations via R2, S3, or private Git so on-call teammates pull the reasoning trail and reproduce fixes directly on their own environment.",
-    sc4Title: "PR reasoning attachments",
-    sc4Body: "Attach turn-trimmed reasoning trails alongside pull requests so reviewers understand rejected alternatives and edge-case checks, not just the final diff.",
-    sc5Title: "Long-term engineering memory",
-    sc5Body: "Recall how you solved a tricky SQLite WAL lock or OAuth race months later via offline hybrid search, or distill multiple trails into reusable SKILL.md playbooks.",
-    sc6Title: "Autonomous cross-tool recall",
-    sc6Body: "Expose agx as a local MCP server so Codex can query yesterday's Claude Code architecture decision and load only the exact turns it needs.",
-    wbHint: "Click any row to inspect Decisions and Lessons live, or switch tabs to explore Handoff and MCP Recall",
-    wfHeading: "Beyond chat logs: a shared memory bus for agents",
-    wfDesc: "Chats are only raw input. What lasts are decisions, lessons, branching paths, and reusable skills. agx turns every reasoning trail into durable context any agent can inherit.",
-    capMcp: "MCP Memory Server",
+    heroTitle: "One local memory and handoff desk for every coding agent.",
+    heroCopy: "Never wraps your agents. Never mutates native logs. Browse turn-by-turn summaries in your terminal, hand off across tools with EnvDiff, and let any agent recall past decisions over MCP.",
+    heroCta: "Start in 30 seconds",
+    wbHint: "Click any row on the left to inspect its live turn-by-turn summary list, Decisions, and Lessons",
+    qsHeading: "Up and running in three steps.",
+    qsDesc: "One static Rust binary with zero database or daemon required. Connect every coding agent on your machine in thirty seconds.",
+    qs1Title: "Wire every installed agent at once",
+    qs1Body: "Auto-detects Claude Code, Codex, OpenCode, Reasonix, Hermes, Antigravity, Cline, Kiro, Gemini CLI, Cursor, and Windsurf, backing up configs before registering MCP and hooks.",
+    qs2Title: "Enable fast model distillation",
+    qs2Body: "Point agx at a fast cloud model (like deepseek-flash) or local Ollama to extract per-turn summary lists, Decisions, and Lessons automatically, with seamless offline fallback.",
+    qs3Title: "Use both entry points immediately",
+    qs3Body: "Run agx for the terminal workbench to search and hand off context, or ask any coding agent directly and let it recall exact turns via agx mcp.",
+    prismHeading: "Every mainstream coding agent, one local context memory.",
+    prismDesc: "Continuously expanding across all major coding agents. Native directories stay strictly read-only while your reasoning stays searchable, transferable, and yours.",
+    entryHumanTitle: "Human-led: high-density terminal workbench",
+    entryHumanBody: "Stop digging through hidden directories and vague titles. Open agx to browse unified workspace history, scan turn-by-turn summary lists and Decisions, and press H to hand off cleanly.",
+    entryAgentTitle: "Agent-led: local MCP memory server",
+    entryAgentBody: "Zero daily overhead. Lifecycle hooks distill context in the background; ask Codex, OpenCode, or Claude Code about yesterday's design and it fetches the exact turns via MCP.",
+    wfHeading: "Core workflows, one command away.",
+    wfDesc: "Built for personal multi-machine relay as well as safe, redacted sharing with friends and reviewers.",
+    capMcp: "MCP Recall",
+    capDistill: "Turn Summaries & Distill",
     capHandoff: "Cross-Agent Handoff",
-    capFork: "Fork & Time-Travel",
-    capDistill: "Offline Search & Distill",
-    stHeading: "Your storage, your keys, zero lock-in",
-    stDesc: "agx stays strictly read-only on native agent directories. Shared context is opt-in and passes secret redaction, turn-range trimming, and optional XChaCha20-Poly1305 encryption before leaving your machine.",
-    thBackend: "Sync backend",
-    thTargets: "Supported storage",
-    thIsolation: "Architecture",
-    thSetup: "Configuration",
-    stLocalTarget: "iCloud Drive, Dropbox, OneDrive, Syncthing, NAS (SMB/NFS)",
-    stLocalIso: "Atomic writes isolated under hosts/<host_id>/ with zero conflicts",
-    stS3Target: "AWS S3, Cloudflare R2, MinIO, Backblaze B2, Aliyun OSS",
-    stS3Iso: "Built-in pure-Rust AWS SigV4 client with local offline cache",
-    stGitTarget: "GitHub, GitLab, Gitea, or any private Git remote",
-    stGitIso: "Layered .gitignore allowlist plus permanent host/<id> branches",
-    p1Title: "Strictly read-only on native logs",
-    p1Body: "Reads ~/.claude, ~/.codex, ~/.cline, ~/.kiro, and ~/.gemini without modifying originals. All state stays inside ~/.agx/.",
-    p2Title: "Pre-push secret redaction everywhere",
-    p2Body: "Strips GitHub PATs, AI API keys, AWS keys, PEM blocks, and database credentials while trimming oversized base64 blobs.",
-    p3Title: "Zero-knowledge encryption and turn trimming",
-    p3Body: "Encrypt payloads client-side with XChaCha20-Poly1305 and share only selected turn ranges such as 8..16.",
-    inHeading: "One static binary, ready in seconds",
-    inDesc: "Prebuilt for macOS, Linux, and Windows with zero runtime dependencies. Launch the TUI or register agx as an MCP server immediately.",
-    releasesBtn: "View GitHub Releases",
-    spHeading: "Open schema and declarative adapters",
-    spBody: "agx publishes a Draft 2020-12 JSON Schema and TOML-based declarative adapters so Cursor, Windsurf, Aider, or OpenCode plug straight into the same engine without recompiling.",
-    spPt1: "Five built-in adapters: Claude Code, OpenAI Codex, Cline CLI, Kiro, and Gemini CLI",
-    spPt2: "Drop a TOML file into ~/.agx/adapters/ to extend support to any agent",
-    spPt3: "MIT licensed with open architecture docs and schema",
-    footerTag: "MIT License · Local-first context engine for AI coding agents",
-    footArch: "Architecture",
-    footAdapter: "Adapter Guide",
+    capShare: "Share & PR Attachment",
     copyBtn: "Copy",
     copiedBtn: "Copied",
+    stHeading: "Personal sync with strict privacy guardrails.",
+    stDesc: "Your context stays on your own storage. Local-only by default; explicit sharing runs secret redaction, turn trimming, and optional XChaCha20-Poly1305 encryption before upload.",
+    thBackend: "Backend",
+    thTargets: "Supported targets",
+    thIsolation: "Isolation",
+    thSetup: "Configure command",
+    stLocalTarget: "iCloud Drive, Dropbox, OneDrive, Syncthing, NAS",
+    stLocalIso: "Atomic per-host directories under hosts/<host_id>/",
+    stS3Target: "AWS S3, Cloudflare R2, MinIO, Backblaze B2, OSS",
+    stS3Iso: "Pure-Rust SigV4 client with local offline cache",
+    stGitTarget: "Any private GitHub, GitLab, or Gitea repository",
+    stGitIso: "Allowlist isolation plus permanent host/<id> branch",
+    p1Title: "Strictly read-only native dirs",
+    p1Body: "Never modifies native agent logs or SQLite databases. All indexes, summaries, branches, and caches live strictly inside ~/.agx/.",
+    p2Title: "Full-pipeline secret redaction",
+    p2Body: "Scrubs API keys, PATs, JWTs, AWS credentials, and DB passwords across transcripts, meta.json, PR attachments, SKILL.md, and outbound model calls.",
+    p3Title: "Zero-knowledge client encryption",
+    p3Body: "Encrypts with XChaCha20-Poly1305 and Argon2id (with domain-separated AAD verification) and trims to --turns S..E before leaving your machine.",
+    inHeading: "Single static binary, zero runtime dependencies.",
+    inDesc: "Available for macOS, Linux, and Windows. Extend to any custom agent by dropping a declarative TOML file into ~/.agx/adapters/.",
+    releasesBtn: "All releases on GitHub",
+    footerTag: "MIT License · Local-first context & memory engine for AI coding agents",
+    footArch: "Architecture",
+    footAdapter: "Adapter Guide",
     caps: {
       mcp: {
-        title: "Let any running agent recall work from another agent",
-        body: "Run agx as a local MCP server so Codex can query the API contract you finalized in Claude Code yesterday, retrieving only the exact turns it needs.",
+        title: "Let any agent recall past decisions across tools.",
+        body: "Run agx init once to wire local MCP across every detected agent. While coding in Codex or OpenCode, ask about yesterday's Claude Code decision and pull only the exact turns needed.",
         points: [
-          "Exposes search_sessions, get_handoff, read_transcript_range, and list_branches",
-          "Local stdio transport with optional workspace scoping",
-          "Range-based turn retrieval keeps active context windows lean"
+          "Exposes search_sessions, get_handoff, and read_transcript_range over JSON-RPC 2.0 stdio",
+          "Redacted by default with turn-range slicing so raw logs never bloat context windows",
+          "Auto-wires Claude Code, Codex, OpenCode, Reasonix, Hermes, Antigravity, Cursor, Windsurf, and more"
         ],
-        label: "Local MCP Server",
-        code: `# Run agx as a local MCP server\nagx mcp --workspace ~/code/api-server\n\n# Register in Claude Code, Codex, or Cline MCP settings\n{\n  "mcpServers": {\n    "agx": { "command": "agx", "args": ["mcp"] }\n  }\n}`
-      },
-      handoff: {
-        title: "Hand off context across machines and across agents safely",
-        body: "Start debugging in Claude Code on Linux, finish refactoring in Codex on macOS. agx computes a privacy-safe four-dimension EnvDiff and a line-indexed transcript.md so the target agent never hallucinates paths or missing MCP servers.",
-        points: [
-          "Auto-matches local Git repositories by normalized remote anchor",
-          "Flags missing MCP servers called in source, branch drift, and dirty files",
-          "Runs custom PreHandoff compatibility hooks before interactive launch"
-        ],
-        label: "Cross-Agent Handoff",
-        code: `# Generate handoff pack and switch target agent to Codex\nagx handoff cc-auth-fix --to codex --launch\n\n# Generated files\n~/.agx/handoffs/claude-code__cc-auth-fix/handoff.md\n~/.agx/handoffs/claude-code__cc-auth-fix/transcript.md`
-      },
-      fork: {
-        title: "Branch and diff AI reasoning trajectories like Git",
-        body: "Fork any context at turn N to explore competing architectures across different agents in parallel, then inspect reasoning and file differences with agx diff.",
-        points: [
-          "Stores every branch under ~/.agx/forks/ while native logs stay untouched",
-          "Time-travel to any turn with @N syntax",
-          "Preserves lineage back to the root context and source host"
-        ],
-        label: "Fork & Diff",
-        code: `# Fork from turn 8 into two parallel exploration branches\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex\nagx fork cc-auth-fix --from-turn 8 --name try-session --to claude-code\n\n# Compare decisions and file changes across branches\nagx diff try-jwt try-session`
+        label: "MCP Memory Server",
+        code: `# Auto-detect installed agents and wire agx MCP + hooks\nagx init\n\n# Or run the local MCP server scoped to a workspace\nagx mcp --workspace /path/to/repo`
       },
       distill: {
-        title: "Offline hybrid search and multi-context Skill distillation",
-        body: "Combines SQLite FTS5 BM25 with a local 256-dimension semantic ranker completely offline. Lifecycle hooks extract Decisions and Lessons automatically, and agx distill turns solved incidents into reusable SKILL.md files.",
+        title: "Turn-by-turn summary lists and reusable SKILL.md.",
+        body: "Configure a fast cloud model (like deepseek-flash) or local Ollama to distill per-turn summary lists, Decisions, and Lessons automatically, or turn solved incidents into SKILL.md playbooks.",
         points: [
-          "100% offline by default with optional external model support when configured",
-          "Supports Claude Code Stop, Cline TaskComplete, and Codex hooks",
-          "Exports structured SKILL.md or team runbooks from multiple sources"
+          "One-command setup via --distiller-preset deepseek | ollama | openai",
+          "Redacts secrets before every outbound call with automatic offline fallback",
+          "Combines SQLite FTS5 BM25 with vector search for cross-lingual recall"
         ],
-        label: "Hybrid Search & Distill",
-        code: `# Search local and synced context completely offline\nagx search "postgres deadlock retry" --limit 5\n\n# Distill multiple troubleshooting trails into a Skill\nagx distill --sessions cc-pg-01,cx-pg-04 --format skill --output ./pg-deadlock/SKILL.md`
+        label: "Per-Turn Summary & Distill",
+        code: `# Enable fast DeepSeek or local Ollama distillation\nagx config --distiller-preset deepseek\n\n# Hybrid search across all local and synced agents\nagx search "retry backoff jitter" --limit 5\n\n# Distill multiple sessions into a reusable SKILL.md\nagx distill --sessions cc-01,oc-04 \\\n  --format skill --output ./SKILL.md`
+      },
+      handoff: {
+        title: "Lossless cross-agent handoff with four-dimensional EnvDiff.",
+        body: "Diagnose in Claude Code, refactor in Codex, and review in OpenCode or Reasonix. agx checks repo paths, git state, tools, and MCP servers so the next agent never hallucinates.",
+        points: [
+          "Matches local repositories automatically and writes a line-indexed transcript.md",
+          "Supports --turns slicing and isolated branching under ~/.agx/forks/",
+          "Runs optional PreHandoff hooks to validate local prerequisites"
+        ],
+        label: "Cross-Agent Handoff",
+        code: `# Hand off a Claude Code session to Codex and launch\nagx handoff cc-auth-fix --to codex --launch\n\n# Or fork from turn 8 to compare parallel approaches\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode\nagx diff try-jwt try-session`
+      },
+      share: {
+        title: "Encrypted multi-machine sync and redacted PR attachments.",
+        body: "Sync across your own machines via Local/NAS, S3/R2, or Git with optional E2EE, or generate trimmed, secret-redacted reasoning attachments for teammates and pull requests.",
+        points: [
+          "agx pr generates clean GitHub Markdown with turn summaries, Decisions, and Lessons",
+          "Redacts both transcripts and meta.json before encryption or upload",
+          "Use --turns S..E to share only the decisive troubleshooting turns"
+        ],
+        label: "Redacted Share & PR",
+        code: `# Generate a redacted PR reasoning attachment and copy it\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# Enable client-side E2EE and push a trimmed turn range\nagx config --e2ee true --passphrase-env AGX_E2EE_PASSPHRASE\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
   }
@@ -223,181 +207,171 @@ const COPY = {
 
 const CONTEXT_ROWS = [
   {
-    id: "cc-auth-fix",
-    sh: "●",
-    shClass: "c-emerald",
-    fav: "★",
-    agent: "Claude",
-    agentClass: "c-claude",
-    title: 'Fix OAuth token refresh race <span class="c-cyan">#auth #p0</span>',
-    ws: "~/code/api-server",
-    host: "mac-studio",
-    hostClass: "c-muted",
-    updated: "12-16 08:12",
-    model: "claude-sonnet-4",
-    tools: "read_file, mcp_postgres_query",
-    decisions: "Use single-flight refresh mutex with 30s expiry skew buffer.",
-    lessons: "Avoid double-locking token store inside 401 retry middleware."
+    agent: "claude",
+    cls: "c-claude",
+    sync: "S3",
+    syncCls: "c-emerald",
+    dir: "~/api-gateway",
+    title: "Fix OAuth refresh race under concurrent 401 retries",
+    time: "14:22",
+    turns: [
+      "1. Reproduce 401 refresh race → Found double token exchange in middleware",
+      "2. Design RefreshGuard<T> → Single-flight lock with 30s expiry skew",
+      "3. Add concurrent stress test → 50 parallel requests passed with 1 refresh"
+    ],
+    decision: "Introduced single-flight RefreshGuard<T> with 30s skew buffer",
+    lesson: "Verify clock skew before invalidating pooled refresh tokens"
   },
   {
-    id: "cx-wal-opt",
-    sh: "↓",
-    shClass: "c-violet",
-    fav: "",
-    agent: "Codex",
-    agentClass: "c-emerald",
-    title: 'Optimize SQLite WAL lock contention <span class="c-cyan">#sqlite</span>',
-    ws: "~/work/storage",
-    host: "linux-dev",
-    hostClass: "c-violet",
-    updated: "12-15 21:40",
-    model: "gpt-5-codex",
-    tools: "apply_patch, cargo_test",
-    decisions: "Set busy_timeout=5000ms and immutable URI fallback on 0444 files.",
-    lessons: "Read-only WAL opens fail without immutable=1 when -shm is unwritable."
+    agent: "opencode",
+    cls: "c-cyan",
+    sync: "LOC",
+    syncCls: "c-muted",
+    dir: "~/demo-project",
+    title: "Cap exponential backoff and add jitter in app.py",
+    time: "13:05",
+    turns: [
+      "1. Audit compute_backoff() → Unbounded 2**attempt risks float overflow",
+      "2. Add 60s ceiling + full jitter → Prevents synchronized retry storms"
+    ],
+    decision: "Cap retry delay at 60s with full random jitter",
+    lesson: "Never deploy exponential backoff without an explicit ceiling"
   },
   {
-    id: "cl-docker-ms",
-    sh: "↑",
-    shClass: "c-amber",
-    fav: "",
-    agent: "Cline",
-    agentClass: "c-cyan",
-    title: "Migrate Dockerfile to multi-stage Rust build",
-    ws: "~/code/agx",
-    host: "mac-studio",
-    hostClass: "c-muted",
-    updated: "12-15 16:05",
-    model: "claude-sonnet-4",
-    tools: "write_to_file, execute_command",
-    decisions: "Compile with rust-musl builder and copy stripped binary to distroless.",
-    lessons: "Cache Cargo.lock dependency layer separately to cut CI time by 68%."
+    agent: "codex",
+    cls: "c-emerald",
+    sync: "S3",
+    syncCls: "c-emerald",
+    dir: "~/billing-svc",
+    title: "Resolve SQLite WAL busy lock during webhook bursts",
+    time: "11:40",
+    turns: [
+      "1. Trace SQLITE_BUSY spikes → HTTP calls held open write transactions",
+      "2. Move network I/O outside tx → P99 write latency dropped 14x"
+    ],
+    decision: "Compute remote embeddings outside SQLite write transactions",
+    lesson: "Never perform blocking network I/O while holding a write lock"
   },
   {
-    id: "ki-spec-v1",
-    sh: "",
-    shClass: "c-muted",
-    fav: "",
-    agent: "Kiro",
-    agentClass: "c-violet",
-    title: "Draft 2020-12 Open Context Schema validation",
-    ws: "~/code/agx",
-    host: "mac-studio",
-    hostClass: "c-muted",
-    updated: "12-14 19:22",
-    model: "claude-3.7-sonnet",
-    tools: "read_file, schema_check",
-    decisions: "Enforce required host, agent, messages, and privacy-safe env_fingerprint.",
-    lessons: "Keep declarative TOML field pointers RFC 6901 JSON Pointer compliant."
+    agent: "reasonix",
+    cls: "c-violet",
+    sync: "E2E",
+    syncCls: "c-amber",
+    dir: "~/k8s-netpol",
+    title: "Trace CoreDNS intermittent 5s timeout on Alpine pods",
+    time: "09:18",
+    turns: [
+      "1. Capture tcpdump on worker-03 → Parallel A/AAAA conntrack collision",
+      "2. Set ndots:2 + single-request-reopen → Zero 5s stalls over 24h"
+    ],
+    decision: "Switch pod dnsConfig to ndots:2 and single-request-reopen",
+    lesson: "Check conntrack UDP races on Alpine/musl before scaling CoreDNS"
   }
 ];
 
 const INSTALL_SNIPPETS = {
-  macos: `# Download macOS arm64 static binary\ncurl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-darwin-arm64 -o /usr/local/bin/agx\nchmod +x /usr/local/bin/agx\n\n# Launch the TUI\nagx`,
-  linux: `# Download Linux amd64 static binary\ncurl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-linux-amd64 -o ~/.local/bin/agx\nchmod +x ~/.local/bin/agx\n\n# Launch the TUI\nagx`,
-  windows: `# Download Windows amd64 binary in PowerShell\nInvoke-WebRequest -Uri "https://github.com/acshameless/agx/releases/latest/download/agx-windows-amd64.exe" -OutFile "$HOME\\bin\\agx.exe"\n\n# Launch the TUI\nagx.exe`,
-  source: `# Build from source (Rust 1.80+)\ngit clone https://github.com/acshameless/agx.git\ncd agx\ncargo build --release\n./target/release/agx`
+  macos: `# macOS (Apple Silicon)
+curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-darwin-arm64 -o /usr/local/bin/agx
+chmod +x /usr/local/bin/agx
+agx init && agx`,
+  linux: `# Linux (x86_64)
+curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-linux-amd64 -o ~/.local/bin/agx
+chmod +x ~/.local/bin/agx
+agx init && agx`,
+  windows: `# Windows (PowerShell)
+Invoke-WebRequest -Uri "https://github.com/acshameless/agx/releases/latest/download/agx-windows-amd64.exe" -OutFile "$HOME\\agx.exe"
+& "$HOME\\agx.exe" init`,
+  source: `# Build from source (Rust 1.80+)
+git clone https://github.com/acshameless/agx.git
+cd agx && cargo install --path .
+agx init && agx`
 };
-
-const AGENTS = [
-  { id: "claude-code", label: "Claude" },
-  { id: "codex", label: "Codex" },
-  { id: "cline", label: "Cline" },
-  { id: "kiro", label: "Kiro" },
-  { id: "gemini", label: "Gemini" }
-];
 
 let currentLang = "zh";
 let currentView = "context";
+let currentRow = 0;
 let currentCap = "mcp";
 let currentOs = "macos";
-let selectedRow = 0;
-let handoffTarget = "codex";
 
 function renderWorkbench() {
   const screen = document.getElementById("wbScreen");
   const crumb = document.getElementById("wbCrumb");
+  if (!screen || !crumb) return;
 
   if (currentView === "context") {
-    crumb.textContent = "<context>";
-    const rowsHtml = CONTEXT_ROWS.map((r, i) => {
-      const sel = i === selectedRow ? "wb-row-selected" : "";
-      const marker = i === selectedRow ? "▸ " : "  ";
-      return `<tr class="${sel}" data-row="${i}">
-        <td class="${r.shClass}">${r.sh}</td>
-        <td class="c-amber">${r.fav}</td>
-        <td class="${r.agentClass}">${marker}${r.agent}</td>
-        <td>${r.title}</td>
-        <td class="c-muted">${r.ws}</td>
-        <td class="${r.hostClass}">${r.host}</td>
-        <td class="c-muted">${r.updated}</td>
-      </tr>`;
-    }).join("");
-    const active = CONTEXT_ROWS[selectedRow];
+    crumb.textContent = "<context · split-inspector>";
+    const rowsHtml = CONTEXT_ROWS.map((r, i) => `
+      <div class="wb-row ${i === currentRow ? "is-selected" : ""}" data-row="${i}">
+        <span class="${r.cls}">${r.agent}</span>
+        <span class="${r.syncCls}">${r.sync}</span>
+        <span>${r.title}</span>
+        <span class="c-muted">${r.time}</span>
+      </div>`).join("");
+    const sel = CONTEXT_ROWS[currentRow];
+    const turnsHtml = sel.turns.map((t) => `<li>${t}</li>`).join("");
     screen.innerHTML = `
-      <table class="wb-table">
-        <thead>
-          <tr><th>SH</th><th>★</th><th>AGENT</th><th>CONTEXT</th><th>WORKSPACE</th><th>HOST</th><th>UPDATED</th></tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-      <div class="wb-preview">
-        <div><strong>Preview</strong> · ID: <span class="c-cyan">${active.id}</span> · Model: ${active.model} · Tools: <span class="c-emerald">${active.tools}</span></div>
-        <div><span class="c-amber">Decisions:</span> ${active.decisions}</div>
-        <div><span class="c-cyan">Lessons:</span> ${active.lessons}</div>
+      <div class="wb-split">
+        <div class="wb-list">
+          <div class="wb-row wb-head">
+            <span>Agent</span><span>Sync</span><span>Context</span><span>Time</span>
+          </div>
+          ${rowsHtml}
+        </div>
+        <div class="wb-inspector">
+          <div class="wb-ins-title">Conversation Summary (${sel.turns.length} exchanges)</div>
+          <ul class="wb-ins-list">${turnsHtml}</ul>
+          <div class="wb-ins-meta">
+            <div><span class="c-amber">Decision:</span> ${sel.decision}</div>
+            <div><span class="c-cyan">Lesson:</span> ${sel.lesson}</div>
+          </div>
+        </div>
       </div>`;
+    screen.querySelectorAll(".wb-row[data-row]").forEach((el) => {
+      el.addEventListener("click", () => {
+        currentRow = Number(el.getAttribute("data-row"));
+        renderWorkbench();
+      });
+    });
   } else if (currentView === "handoff") {
-    crumb.textContent = "<handoff>";
-    const pills = AGENTS.map(
-      (a) =>
-        `<button type="button" class="wb-agent-opt ${a.id === handoffTarget ? "is-active" : ""}" data-target-agent="${a.id}">${a.label}</button>`
-    ).join("");
-    const crossLine =
-      handoffTarget !== "claude-code"
-        ? `<div><span class="c-cyan">[INFO]</span>     Cross-Agent Handoff: claude-code -> ${handoffTarget} (adapt tool calls to target agent)</div>`
-        : `<div><span class="c-emerald">[OK]</span>       Same-Agent Handoff: claude-code -> claude-code</div>`;
-
+    crumb.textContent = "<handoff-preflight>";
+    const sel = CONTEXT_ROWS[currentRow];
     screen.innerHTML = `
-      <div><span class="c-muted">Source:</span>       <span class="c-claude">Claude</span> on linux-dev (cc-auth-fix)</div>
-      <div style="margin-top:0.4rem"><span class="c-muted">Target Agent:</span><span class="wb-agent-switcher">${pills}</span></div>
-      <div style="margin-top:0.4rem"><span class="c-muted">Target CWD:</span>   <span class="c-cyan">~/code/api-server</span> (auto-matched via git remote)</div>
+      <div><span class="c-cyan">Source:</span> ${sel.agent} · ${sel.dir}</div>
+      <div><span class="c-emerald">Target:</span> codex (matched local git repo on mac-studio)</div>
       <div class="wb-preview">
-        <div><span class="c-coral">[CRITICAL]</span> MCP [postgres] was called in source context but is missing locally</div>
-        <div><span class="c-amber">[WARN]</span>     OS changed: linux (zsh) -> macos (zsh); Git branch differs: feat/oauth vs main</div>
-        ${crossLine}
-        <div style="margin-top:0.65rem"><span class="c-emerald">[Enter]</span> Generate handoff.md + transcript.md &amp; launch ${handoffTarget} interactively</div>
+        <div><span class="c-emerald">[OK]</span> Git repo anchor matched · branch main · 0 uncommitted conflicts</div>
+        <div><span class="c-amber">[WARN]</span> Source used MCP tool <code>postgres_query</code>; verify local MCP config</div>
+        <div><span class="c-cyan">Artifacts:</span> ~/.agx/handoffs/${sel.agent}__session/handoff.md + indexed transcript.md</div>
       </div>`;
   } else if (currentView === "mcp") {
-    crumb.textContent = "<mcp>";
+    crumb.textContent = "<mcp-server · stdio>";
     screen.innerHTML = `
-      <div><span class="c-cyan">codex&gt;</span> Check the auth interface decision from yesterday's Claude Code run.</div>
-      <div style="margin-top:0.65rem"><span class="c-emerald">mcp::agx.search_sessions</span>({ query: "auth refresh mutex", agent: "claude-code" })</div>
-      <div class="c-muted">  -&gt; hit: cc-auth-fix (hybrid score 0.94, 14 turns, host: mac-studio)</div>
-      <div style="margin-top:0.45rem"><span class="c-emerald">mcp::agx.read_transcript_range</span>({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11 })</div>
+      <div><span class="c-cyan">opencode</span> -&gt; <span class="c-emerald">agx.search_sessions</span>({ query: "oauth refresh race", mode: "hybrid" })</div>
+      <div class="c-muted">  -&gt; hit: claude-code:cc-auth-fix (score 0.94, 14 turns, host: mac-studio)</div>
+      <div style="margin-top:0.5rem"><span class="c-emerald">agx.read_transcript_range</span>({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11, redact: true })</div>
       <div class="wb-preview">
-        <div><strong>Turn 10 · ASSISTANT</strong>: Finalized RefreshGuard&lt;T&gt; trait in src/auth/refresh.rs with atomic single-flight token exchange and 30s expiry skew.</div>
-        <div><span class="c-emerald">Result:</span> Codex loaded 3 focused turns (420 tokens) without reading raw 180KB JSONL history.</div>
+        <div><strong>Turn 10 · ASSISTANT</strong>: Finalized RefreshGuard&lt;T&gt; in src/auth/refresh.rs with single-flight exchange and 30s skew.</div>
+        <div><span class="c-emerald">Result:</span> Loaded 3 redacted turns (420 tokens) without reading 180KB raw JSONL.</div>
       </div>`;
   } else {
-    crumb.textContent = "<fork-diff>";
+    crumb.textContent = "<share-and-pr>";
     screen.innerHTML = `
-      <div><span class="c-cyan">$</span> agx fork cc-auth-fix --from-turn 8 --name try-jwt --to codex</div>
-      <div class="c-emerald">Created branch try-jwt under ~/.agx/forks/ (native ~/.claude untouched)</div>
-      <div style="margin-top:0.65rem"><span class="c-cyan">$</span> agx diff try-jwt try-session</div>
+      <div><span class="c-cyan">$</span> agx pr cc-auth-fix --turns 4..10 --copy</div>
+      <div class="c-emerald">Copied redacted PR attachment (7/14 turns, 2 secrets redacted)</div>
       <div class="wb-preview">
-        <div><span class="c-amber">Branch A (try-jwt · Codex):</span> Stateless EdDSA JWT + 15m rotation · Files: src/auth/jwt.rs, src/middleware.rs</div>
-        <div><span class="c-violet">Branch B (try-session · Claude):</span> Redis sliding session + instant revoke · Files: src/auth/session.rs, src/store.rs</div>
-        <div style="margin-top:0.45rem"><span class="c-cyan">Shared ancestor:</span> cc-auth-fix @ Turn 8 · 2 diverging decisions, 0 writes to native storage</div>
+        <div><strong>## Reasoning Context (agx)</strong></div>
+        <div><span class="c-emerald">Turn-by-Turn Summary:</span> 1. Reproduced 401 race -&gt; 2. Added RefreshGuard&lt;T&gt; -&gt; 3. Verified 50 concurrent retries</div>
+        <div><span class="c-amber">Key Decision:</span> Single-flight lock with 30s expiry skew · Zero API keys leaked</div>
       </div>`;
   }
 }
 
 function setView(view) {
   currentView = view;
-  document.querySelectorAll("[data-view]").forEach((t) => {
-    const active = t.getAttribute("data-view") === view;
-    t.classList.toggle("is-active", active);
-    t.setAttribute("aria-selected", String(active));
+  document.querySelectorAll(".wb-tab").forEach((btn) => {
+    const active = btn.getAttribute("data-view") === view;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
   });
   renderWorkbench();
 }
@@ -406,9 +380,10 @@ function renderCap() {
   const cap = COPY[currentLang].caps[currentCap];
   document.getElementById("wfTitle").textContent = cap.title;
   document.getElementById("wfBody").textContent = cap.body;
-  document.getElementById("wfPoints").innerHTML = cap.points.map((p) => `<li>${p}</li>`).join("");
   document.getElementById("wfCodeLabel").textContent = cap.label;
   document.getElementById("wfCode").textContent = cap.code;
+  const ul = document.getElementById("wfPoints");
+  ul.innerHTML = cap.points.map((p) => `<li>${p}</li>`).join("");
 }
 
 function renderInstall() {
@@ -418,113 +393,95 @@ function renderInstall() {
 function applyLang(lang) {
   currentLang = lang;
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-  const dict = COPY[lang];
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
-    if (dict[key]) {
-      el.textContent = dict[key];
-    }
+    if (COPY[lang][key]) el.textContent = COPY[lang][key];
   });
-  document.querySelectorAll("[data-lang]").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.getAttribute("data-lang") === lang);
+  document.querySelectorAll(".seg-btn[data-lang]").forEach((b) => {
+    const active = b.getAttribute("data-lang") === lang;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-pressed", String(active));
   });
   renderCap();
   renderWorkbench();
 }
 
-function bindCopy(btnId, getText) {
-  const btn = document.getElementById(btnId);
+function bindCopy(btn, getText) {
+  if (!btn) return;
+  let timer = null;
   btn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(getText());
       btn.textContent = COPY[currentLang].copiedBtn;
-      setTimeout(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
         btn.textContent = COPY[currentLang].copyBtn;
       }, 1500);
-    } catch {
-      // Clipboard blocked
-    }
+    } catch (_) {}
   });
 }
 
-document.addEventListener("click", (e) => {
-  const langBtn = e.target.closest("[data-lang]");
-  if (langBtn) {
-    applyLang(langBtn.getAttribute("data-lang"));
-    return;
-  }
+document.querySelectorAll(".seg-btn[data-lang]").forEach((btn) => {
+  btn.addEventListener("click", () => applyLang(btn.getAttribute("data-lang")));
+});
 
-  const wbTab = e.target.closest("[data-view]");
-  if (wbTab) {
-    setView(wbTab.getAttribute("data-view"));
-    return;
-  }
+document.querySelectorAll(".wb-tab").forEach((btn) => {
+  btn.addEventListener("click", () => setView(btn.getAttribute("data-view")));
+});
 
-  const row = e.target.closest("[data-row]");
-  if (row) {
-    selectedRow = Number(row.getAttribute("data-row")) || 0;
-    renderWorkbench();
-    return;
-  }
-
-  const targetBtn = e.target.closest("[data-target-agent]");
-  if (targetBtn) {
-    handoffTarget = targetBtn.getAttribute("data-target-agent");
-    renderWorkbench();
-    return;
-  }
-
-  const capBtn = e.target.closest("[data-cap]");
-  if (capBtn) {
-    currentCap = capBtn.getAttribute("data-cap");
-    document.querySelectorAll("[data-cap]").forEach((b) => {
-      const active = b === capBtn;
+document.querySelectorAll(".seg-btn[data-cap]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentCap = btn.getAttribute("data-cap");
+    document.querySelectorAll(".seg-btn[data-cap]").forEach((b) => {
+      const active = b === btn;
       b.classList.toggle("is-active", active);
       b.setAttribute("aria-selected", String(active));
     });
     renderCap();
-    return;
-  }
+  });
+});
 
-  const osBtn = e.target.closest("[data-os]");
-  if (osBtn) {
-    currentOs = osBtn.getAttribute("data-os");
-    document.querySelectorAll("[data-os]").forEach((b) => {
-      const active = b === osBtn;
+document.querySelectorAll(".seg-btn[data-os]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentOs = btn.getAttribute("data-os");
+    document.querySelectorAll(".seg-btn[data-os]").forEach((b) => {
+      const active = b === btn;
       b.classList.toggle("is-active", active);
       b.setAttribute("aria-selected", String(active));
     });
     renderInstall();
-  }
+  });
 });
 
-// Keyboard navigation inside interactive workbench
-document.getElementById("workbench").addEventListener("keydown", (e) => {
-  if (e.key === "1") setView("context");
-  else if (e.key === "2") setView("handoff");
-  else if (e.key === "3") setView("mcp");
-  else if (e.key === "4") setView("fork");
-  else if (currentView === "context" && (e.key === "j" || e.key === "ArrowDown")) {
-    e.preventDefault();
-    selectedRow = (selectedRow + 1) % CONTEXT_ROWS.length;
-    renderWorkbench();
-  } else if (currentView === "context" && (e.key === "k" || e.key === "ArrowUp")) {
-    e.preventDefault();
-    selectedRow = (selectedRow + CONTEXT_ROWS.length - 1) % CONTEXT_ROWS.length;
-    renderWorkbench();
-  }
+document.querySelectorAll(".step-copy").forEach((btn) => {
+  bindCopy(btn, () => btn.getAttribute("data-cmd") || "");
 });
+
+const wb = document.getElementById("workbench");
+if (wb) {
+  wb.addEventListener("keydown", (e) => {
+    if (e.key === "j" || e.key === "ArrowDown") {
+      currentRow = (currentRow + 1) % CONTEXT_ROWS.length;
+      renderWorkbench();
+      e.preventDefault();
+    } else if (e.key === "k" || e.key === "ArrowUp") {
+      currentRow = (currentRow - 1 + CONTEXT_ROWS.length) % CONTEXT_ROWS.length;
+      renderWorkbench();
+      e.preventDefault();
+    }
+  });
+}
 
 const header = document.getElementById("siteHeader");
 window.addEventListener(
   "scroll",
   () => {
-    header.classList.toggle("is-scrolled", window.scrollY > 12);
+    if (header) header.classList.toggle("is-scrolled", window.scrollY > 18);
   },
   { passive: true }
 );
 
-// Subtle 2.5D pointer + scroll parallax (on-demand rAF, stops when settled)
+// On-demand 2.5D pointer + scroll parallax (stops when settled)
 if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   const heroBg = document.getElementById("heroBackdrop");
   const prismImg = document.getElementById("prismImg");
@@ -574,8 +531,8 @@ if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   scheduleParallax();
 }
 
-bindCopy("wfCopyBtn", () => COPY[currentLang].caps[currentCap].code);
-bindCopy("installCopyBtn", () => INSTALL_SNIPPETS[currentOs]);
+bindCopy(document.getElementById("wfCopyBtn"), () => COPY[currentLang].caps[currentCap].code);
+bindCopy(document.getElementById("installCopyBtn"), () => INSTALL_SNIPPETS[currentOs]);
 
 applyLang("zh");
 renderInstall();
