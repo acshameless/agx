@@ -1,43 +1,43 @@
 const COPY = {
   zh: {
-    navPrism: "原理",
+    navPrism: "理念",
     navQuickstart: "三步上手",
     navWorkflow: "高频命令",
     navStorage: "同步",
     navInstall: "下载",
-    heroTitle: "所有 AI Agent，共享一份记忆",
-    heroCopy: "不改动原生日志。终端秒查逐轮摘要，一键跨工具交接，MCP 自主回忆。",
+    heroTitle: "所有 AI Agent 的共享中枢",
+    heroCopy: "多 Agent 共用一座本地 Home。思考、记忆、技能与记录统一收口，随时检索、流转与交接。",
     heroCta: "三步上手",
     heroInstall: "下载二进制",
-    wbHint: "点击会话切换右侧逐轮摘要，或切换标签预览 Handoff 与 MCP",
-    prismHeading: "多工具并行，上下文不再散落",
-    prismDesc: "只读接入主流编程 Agent。无论换工具还是换设备，推理脉络始终找得到、接得上。",
-    entryHumanTitle: "人用终端工作台",
-    entryHumanBody: "运行 agx 按项目看逐轮摘要，按 H 生成环境检查交接包。",
-    entryAgentTitle: "Agent 调 MCP 回忆",
-    entryAgentBody: "直接向任意 Agent 提问，自动按轮次召回历史决策。",
-    qsHeading: "三步上手，平时零打扰",
+    wbHint: "点击会话切换右侧逐轮摘要与决策，或切换标签预览 Handoff 与 MCP",
+    prismHeading: "多个 Agent，共用一座本地中枢",
+    prismDesc: "原生目录严格只读。所有 Agent 的思考、历史、决策与 SKILL 统一沉淀在 ~/.agx/，换工具或换电脑都能直接接着用。",
+    entryHumanTitle: "你的总控台",
+    entryHumanBody: "运行 agx 纵览全机 Agent 的记录、逐轮摘要与技能，按 H 一键交接。",
+    entryAgentTitle: "Agent 共享取用",
+    entryAgentBody: "任意 Agent 通过 MCP 直连中枢，按需取回其他 Agent 的思考与决策。",
+    qsHeading: "三步建好你的 Agent 中枢",
     qsDesc: "单一 Rust 二进制，无需数据库与常驻进程。",
     qs1Title: "一键接入本机 Agent",
-    qs1Body: "自动发现主流 Agent，备份原配置并注册 MCP 与钩子。",
-    qs2Title: "配置高速模型蒸馏",
-    qs2Body: "接云端或本地 Ollama，自动生成逐轮摘要，断网回退离线引擎。",
-    qs3Title: "随时检索与交接",
-    qs3Body: "打开 TUI 秒查全机历史，或在任意 Agent 里直接提问回忆。",
+    qs1Body: "自动发现主流 Agent，备份原配置并接入同一中枢与 MCP。",
+    qs2Title: "配置高速模型沉淀",
+    qs2Body: "接云端或本地 Ollama，自动提炼逐轮摘要、决策与 SKILL。",
+    qs3Title: "随时查阅与流转",
+    qs3Body: "打开终端总控台查看全部资产，或让任意 Agent 通过 MCP 取用。",
     wfHeading: "四个高频命令",
-    capMcp: "MCP 回忆",
-    capDistill: "逐轮摘要",
+    capMcp: "MCP 共享取用",
+    capDistill: "摘要与技能",
     capHandoff: "跨工具交接",
-    capShare: "脱敏分享",
+    capShare: "同步与分享",
     copyBtn: "复制",
     copiedBtn: "已复制",
-    stHeading: "你的数据，留在你的存储",
+    stHeading: "你的中枢，留在你的存储",
     stDesc: "默认仅本机可见；跨机同步前自动脱敏与端到端加密。",
     stLocalTarget: "iCloud · Syncthing · Dropbox · NAS",
     stS3Target: "AWS S3 · Cloudflare R2 · MinIO · B2",
     stGitTarget: "GitHub · GitLab · Gitea 私有仓库",
     p1Title: "原生目录只读",
-    p1Body: "绝不改写原日志，索引隔离在 ~/.agx/。",
+    p1Body: "绝不改写原日志，全部资产隔离在 ~/.agx/。",
     p2Title: "全链路自动脱敏",
     p2Body: "出站前统一擦除 API Key、JWT 与密码。",
     p3Title: "客户端零知识加密",
@@ -45,81 +45,81 @@ const COPY = {
     inHeading: "单一二进制，开箱即用",
     inDesc: "支持 macOS、Linux 与 Windows，也可放 TOML 扩展任意 Agent。",
     releasesBtn: "GitHub Releases",
-    footerTag: "MIT License · Local-first context engine",
+    footerTag: "MIT License · 所有 AI 编程 Agent 的本地共享中枢",
     footArch: "架构设计",
     footAdapter: "适配器指南",
     caps: {
       mcp: {
-        title: "让任意 Agent 自主回忆跨工具历史",
+        title: "让所有 Agent 共用同一座中枢资产",
         points: [
-          "跑一次 agx init，主流 Agent 自动接入本地 MCP",
-          "按轮次精准加载，不把数百 KB 原日志塞进窗口"
+          "跑一次 agx init，主流 Agent 自动接入本地 MCP 中枢",
+          "按轮次精准取用其他 Agent 的思考与决策，不塞爆上下文窗口"
         ],
-        label: "MCP Memory",
-        code: `# 自动检测本机 Agent 并注册 MCP 与钩子\nagx init\n\n# 或按项目启动本地 MCP 服务\nagx mcp --workspace /path/to/repo`
+        label: "MCP Hub",
+        code: `# 自动发现本机 Agent 并接入中枢与钩子\nagx init\n\n# 或按项目启动本地 MCP 中枢\nagx mcp --workspace /path/to/repo`
       },
       distill: {
-        title: "自动提取逐轮摘要，一键沉淀 SKILL.md",
+        title: "自动提炼逐轮摘要，沉淀可复用 SKILL.md",
         points: [
           "支持 DeepSeek / Ollama / OpenAI，断网静默回退离线",
-          "混合 BM25 与向量检索，秒查任意历史踩坑"
+          "混合 BM25 与向量检索，秒查任意历史记录与教训"
         ],
-        label: "Turn Summary & Distill",
-        code: `# 一键配置高速蒸馏模型\nagx config --distiller-preset deepseek\n\n# 跨全部 Agent 混合检索\nagx search "retry backoff jitter" --limit 5\n\n# 多条排障蒸馏为团队 SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
+        label: "Summary & Skills",
+        code: `# 一键配置高速蒸馏模型\nagx config --distiller-preset deepseek\n\n# 跨全部 Agent 混合检索历史资产\nagx search "retry backoff jitter" --limit 5\n\n# 将多次排障沉淀为通用 SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
       },
       handoff: {
         title: "带环境差异检查的无损跨 Agent 交接",
         points: [
-          "自动核对目录、Git 分支与 MCP 差异，避免幻觉",
+          "自动核对目录、Git 分支与 MCP 差异，无缝换工具接着干",
           "支持 --turns 裁剪或从第 N 轮分叉平行探索"
         ],
         label: "Cross-Agent Handoff",
-        code: `# 交接 Claude Code 会话给 Codex 并启动\nagx handoff cc-auth-fix --to codex --launch\n\n# 从第 8 轮分叉平行对比不同实现\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
+        code: `# 将 Claude Code 会话交接给 Codex 并启动\nagx handoff cc-auth-fix --to codex --launch\n\n# 从第 8 轮分叉平行对比不同实现\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
       },
       share: {
-        title: "加密多机同步，一键生成脱敏 PR 附件",
+        title: "多机加密同步，一键生成脱敏 PR 附件",
         points: [
           "agx pr 导出带逐轮摘要与决策的 Markdown 附件",
           "全链路自动脱敏，支持 --turns 只分享核心轮次"
         ],
-        label: "Redacted Share & PR",
-        code: `# 复制脱敏 PR 思维链附件\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# 端到端加密并仅推送核心轮次\nagx share cc-auth-fix --turns 4..10 --push`
+        label: "Sync & Share",
+        code: `# 复制脱敏 PR 思维链附件\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# 端到端加密并仅同步核心轮次\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
   },
   en: {
-    navPrism: "How it works",
+    navPrism: "Concept",
     navQuickstart: "Quickstart",
     navWorkflow: "Commands",
     navStorage: "Sync",
     navInstall: "Install",
-    heroTitle: "One memory for every AI agent.",
-    heroCopy: "Read-only on native logs. Search turn summaries, hand off across tools, recall via MCP.",
+    heroTitle: "One home hub for every AI agent.",
+    heroCopy: "A shared local home for all your agents. Unify thinking, memory, skills, and history.",
     heroCta: "Start in 3 steps",
     heroInstall: "Download",
     wbHint: "Click any session to inspect turn summaries, or switch tabs for Handoff and MCP",
-    prismHeading: "Every agent in. One context out.",
-    prismDesc: "Strictly read-only across mainstream coding agents. Switch tools or machines without losing context.",
-    entryHumanTitle: "Terminal workbench",
-    entryHumanBody: "Run agx to scan turn summaries by repo and press H to hand off.",
-    entryAgentTitle: "MCP memory server",
-    entryAgentBody: "Ask any coding agent directly to recall exact past decisions.",
-    qsHeading: "Up and running in 3 steps.",
+    prismHeading: "Many agents. One shared home.",
+    prismDesc: "Native logs stay read-only. Thinking, history, decisions, and skills live together in ~/.agx/ across tools and machines.",
+    entryHumanTitle: "Your command desk",
+    entryHumanBody: "Run agx to browse every agent's history, turn summaries, and skills, or press H to hand off.",
+    entryAgentTitle: "Shared agent access",
+    entryAgentBody: "Any agent connects via MCP to pull another agent's reasoning and decisions on demand.",
+    qsHeading: "Build your agent hub in 3 steps.",
     qsDesc: "One static Rust binary. Zero database, zero daemon.",
     qs1Title: "Wire local agents",
-    qs1Body: "Auto-detects installed agents, backs up configs, wires MCP and hooks.",
-    qs2Title: "Enable fast summaries",
-    qs2Body: "Connect cloud or local Ollama for turn summaries with offline fallback.",
-    qs3Title: "Search or recall",
-    qs3Body: "Launch agx TUI anytime, or ask your agent directly over MCP.",
+    qs1Body: "Auto-detects installed agents, backs up configs, and connects them to one hub.",
+    qs2Title: "Enable fast distillation",
+    qs2Body: "Connect cloud or local Ollama to distill turn summaries, decisions, and skills.",
+    qs3Title: "Browse or share on demand",
+    qs3Body: "Open agx TUI anytime, or let any agent pull shared context over MCP.",
     wfHeading: "Four daily commands.",
-    capMcp: "MCP Recall",
-    capDistill: "Summaries",
+    capMcp: "MCP Hub",
+    capDistill: "Summaries & Skills",
     capHandoff: "Handoff",
-    capShare: "Share & PR",
+    capShare: "Sync & Share",
     copyBtn: "Copy",
     copiedBtn: "Copied",
-    stHeading: "Your context, your storage.",
+    stHeading: "Your hub, your storage.",
     stDesc: "Local-only by default. Redacted and encrypted before sync.",
     stLocalTarget: "iCloud · Syncthing · Dropbox · NAS",
     stS3Target: "AWS S3 · Cloudflare R2 · MinIO · B2",
@@ -133,27 +133,27 @@ const COPY = {
     inHeading: "One binary. Zero dependencies.",
     inDesc: "macOS, Linux, and Windows. Drop a TOML file to add any agent.",
     releasesBtn: "GitHub Releases",
-    footerTag: "MIT License · Local-first context engine",
+    footerTag: "MIT License · Local-first home & hub for AI coding agents",
     footArch: "Architecture",
     footAdapter: "Adapter Guide",
     caps: {
       mcp: {
-        title: "Let any agent recall past decisions automatically.",
+        title: "Let every agent share one local hub.",
         points: [
           "Run agx init once to wire local MCP across detected agents",
-          "Loads only exact redacted turns instead of raw log dumps"
+          "Loads exact redacted turns instead of raw log dumps"
         ],
-        label: "MCP Memory",
-        code: `# Auto-detect installed agents and wire MCP + hooks\nagx init\n\n# Or run the local MCP server scoped to a repo\nagx mcp --workspace /path/to/repo`
+        label: "MCP Hub",
+        code: `# Auto-detect installed agents and wire hub + hooks\nagx init\n\n# Or run the local MCP hub scoped to a repo\nagx mcp --workspace /path/to/repo`
       },
       distill: {
         title: "Turn-by-turn summaries and reusable SKILL.md.",
         points: [
           "Works with DeepSeek, Ollama, or OpenAI plus offline fallback",
-          "Hybrid BM25 and vector search across every tool"
+          "Hybrid BM25 and vector search across every agent"
         ],
-        label: "Turn Summary & Distill",
-        code: `# Configure a fast distillation model\nagx config --distiller-preset deepseek\n\n# Hybrid search across every agent\nagx search "retry backoff jitter" --limit 5\n\n# Distill solved sessions into a SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
+        label: "Summary & Skills",
+        code: `# Configure a fast distillation model\nagx config --distiller-preset deepseek\n\n# Hybrid search across every agent\nagx search "retry backoff jitter" --limit 5\n\n# Distill solved sessions into a reusable SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
       },
       handoff: {
         title: "Lossless cross-agent handoff with EnvDiff.",
@@ -170,7 +170,7 @@ const COPY = {
           "agx pr exports clean Markdown with turn summaries and decisions",
           "Redacts secrets automatically and slices to --turns S..E"
         ],
-        label: "Redacted Share & PR",
+        label: "Sync & Share",
         code: `# Copy a redacted PR reasoning attachment\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# Push an encrypted, trimmed turn range\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
@@ -271,7 +271,7 @@ function renderWorkbench() {
   if (!screen || !crumb) return;
 
   if (currentView === "context") {
-    crumb.textContent = "<context>";
+    crumb.textContent = "<hub>";
     const rowsHtml = CONTEXT_ROWS.map((r, i) => `
       <div class="wb-row ${i === currentRow ? "is-selected" : ""}" data-row="${i}">
         <span class="${r.cls}">${r.agent}</span>
@@ -285,7 +285,7 @@ function renderWorkbench() {
       <div class="wb-split">
         <div class="wb-list">
           <div class="wb-row wb-head">
-            <span>Agent</span><span>Sync</span><span>Context</span><span>Time</span>
+            <span>Agent</span><span>Sync</span><span>Record</span><span>Time</span>
           </div>
           ${rowsHtml}
         </div>
@@ -350,15 +350,19 @@ function setView(view) {
 
 function renderCap() {
   const cap = COPY[currentLang].caps[currentCap];
-  document.getElementById("wfTitle").textContent = cap.title;
-  document.getElementById("wfCodeLabel").textContent = cap.label;
-  document.getElementById("wfCode").textContent = cap.code;
+  const titleEl = document.getElementById("wfTitle");
+  const labelEl = document.getElementById("wfCodeLabel");
+  const codeEl = document.getElementById("wfCode");
   const ul = document.getElementById("wfPoints");
-  ul.innerHTML = cap.points.map((p) => `<li>${p}</li>`).join("");
+  if (titleEl) titleEl.textContent = cap.title;
+  if (labelEl) labelEl.textContent = cap.label;
+  if (codeEl) codeEl.textContent = cap.code;
+  if (ul) ul.innerHTML = cap.points.map((p) => `<li>${p}</li>`).join("");
 }
 
 function renderInstall() {
-  document.getElementById("installCode").textContent = INSTALL_SNIPPETS[currentOs];
+  const el = document.getElementById("installCode");
+  if (el) el.textContent = INSTALL_SNIPPETS[currentOs];
 }
 
 function applyLang(lang) {

@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>agx</title>
-  <meta name="description" content="One local memory and handoff desk for every AI coding agent. Read-only on native logs.">
+  <meta name="description" content="One local home hub for every AI coding agent. Unify thinking, memory, skills, and history—read-only on native logs.">
   <meta property="og:title" content="agx">
-  <meta property="og:description" content="One local memory and handoff desk for every AI coding agent.">
+  <meta property="og:description" content="One local home hub for every AI coding agent.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23090B10' stroke='%2338BDF8' stroke-width='1.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23F3F5F8' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261220c">
+  <link rel="stylesheet" href="./styles.css?v=20261220d">
 </head>
 <body>
   <header class="site-header" id="siteHeader">
@@ -21,7 +21,7 @@
         <span class="brand-mark">agx</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#prism" data-i18n="navPrism">原理</a>
+        <a href="#prism" data-i18n="navPrism">理念</a>
         <a href="#quickstart" data-i18n="navQuickstart">三步上手</a>
         <a href="#workflow" data-i18n="navWorkflow">高频命令</a>
         <a href="#storage" data-i18n="navStorage">同步</a>
@@ -40,12 +40,12 @@
   <main id="top">
     <section class="hero" id="heroStage">
       <div class="hero-media" aria-hidden="true">
-        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220c" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
+        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220d" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
         <div class="hero-vignette"></div>
       </div>
       <div class="container hero-inner">
-        <h1 class="hero-title" data-i18n="heroTitle">所有 AI Agent，共享一份记忆</h1>
-        <p class="hero-copy" data-i18n="heroCopy">不改动原生日志。终端秒查逐轮摘要，一键跨工具交接，MCP 自主回忆。</p>
+        <h1 class="hero-title" data-i18n="heroTitle">所有 AI Agent 的共享中枢</h1>
+        <p class="hero-copy" data-i18n="heroCopy">多 Agent 共用一座本地 Home。思考、记忆、技能与记录统一收口，随时检索、流转与交接。</p>
         <div class="hero-cta">
           <a class="btn-primary" href="#quickstart" data-i18n="heroCta">三步上手</a>
           <a class="btn-ghost" href="#install" data-i18n="heroInstall">下载二进制</a>
@@ -56,10 +56,10 @@
           <div class="wb-chrome">
             <div class="wb-title-cluster">
               <span class="wb-brand">agx</span>
-              <span class="wb-sub">context &amp; memory</span>
+              <span class="wb-sub">agent home &amp; hub</span>
             </div>
             <div class="wb-tabs" role="tablist" aria-label="TUI views">
-              <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="context">Context</button>
+              <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="context">Hub</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="handoff">Handoff</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="mcp">MCP</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="pr">Share &amp; PR</button>
@@ -70,8 +70,8 @@
           <div class="wb-screen" id="wbScreen"></div>
 
           <div class="wb-footer">
-            <span class="wb-crumb" id="wbCrumb">&lt;context&gt;</span>
-            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击会话切换右侧逐轮摘要，或切换标签预览 Handoff 与 MCP</span>
+            <span class="wb-crumb" id="wbCrumb">&lt;hub&gt;</span>
+            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击会话切换右侧逐轮摘要与决策，或切换标签预览 Handoff 与 MCP</span>
           </div>
         </div>
       </div>
@@ -81,23 +81,23 @@
       <div class="container">
         <div class="prism-stage">
           <div class="prism-frame">
-            <img class="prism-img" id="prismImg" src="./assets/context-prism.jpg?v=20261220c" alt="Multiple optical agent streams converging through a glass prism into one unified beam" width="1280" height="720" loading="lazy" decoding="async">
+            <img class="prism-img" id="prismImg" src="./assets/context-prism.jpg?v=20261220d" alt="Multiple optical agent streams converging through a glass prism into one unified hub" width="1280" height="720" loading="lazy" decoding="async">
             <div class="prism-fade" aria-hidden="true"></div>
           </div>
           <div class="prism-caption">
-            <h2 data-i18n="prismHeading">多工具并行，上下文不再散落</h2>
-            <p class="section-desc" data-i18n="prismDesc">只读接入主流编程 Agent。无论换工具还是换设备，推理脉络始终找得到、接得上。</p>
+            <h2 data-i18n="prismHeading">多个 Agent，共用一座本地中枢</h2>
+            <p class="section-desc" data-i18n="prismDesc">原生目录严格只读。所有 Agent 的思考、历史、决策与 SKILL 统一沉淀在 ~/.agx/，换工具或换电脑都能直接接着用。</p>
           </div>
         </div>
 
         <div class="dual-entry">
           <article class="entry-col">
-            <h3 data-i18n="entryHumanTitle">人用终端工作台</h3>
-            <p data-i18n="entryHumanBody">运行 agx 按项目看逐轮摘要，按 H 生成环境检查交接包。</p>
+            <h3 data-i18n="entryHumanTitle">你的总控台</h3>
+            <p data-i18n="entryHumanBody">运行 agx 纵览全机 Agent 的记录、逐轮摘要与技能，按 H 一键交接。</p>
           </article>
           <article class="entry-col">
-            <h3 data-i18n="entryAgentTitle">Agent 调 MCP 回忆</h3>
-            <p data-i18n="entryAgentBody">直接向任意 Agent 提问，自动按轮次召回历史决策。</p>
+            <h3 data-i18n="entryAgentTitle">Agent 共享取用</h3>
+            <p data-i18n="entryAgentBody">任意 Agent 通过 MCP 直连中枢，按需取回其他 Agent 的思考与决策。</p>
           </article>
         </div>
       </div>
@@ -106,7 +106,7 @@
     <section class="section section-elevated" id="quickstart">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="qsHeading">三步上手，平时零打扰</h2>
+          <h2 data-i18n="qsHeading">三步建好你的 Agent 中枢</h2>
           <p class="section-desc" data-i18n="qsDesc">单一 Rust 二进制，无需数据库与常驻进程。</p>
         </div>
 
@@ -120,29 +120,29 @@
               <code>agx init</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx init" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs1Body">自动发现主流 Agent，备份原配置并注册 MCP 与钩子。</p>
+            <p class="step-body" data-i18n="qs1Body">自动发现主流 Agent，备份原配置并接入同一中枢与 MCP。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
               <span class="step-num">02</span>
-              <h3 data-i18n="qs2Title">配置高速模型蒸馏</h3>
+              <h3 data-i18n="qs2Title">配置高速模型沉淀</h3>
             </div>
             <div class="step-cmd">
               <code>agx config --distiller-preset deepseek</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx config --distiller-preset deepseek" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs2Body">接云端或本地 Ollama，自动生成逐轮摘要，断网回退离线引擎。</p>
+            <p class="step-body" data-i18n="qs2Body">接云端或本地 Ollama，自动提炼逐轮摘要、决策与 SKILL。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
               <span class="step-num">03</span>
-              <h3 data-i18n="qs3Title">随时检索与交接</h3>
+              <h3 data-i18n="qs3Title">随时查阅与流转</h3>
             </div>
             <div class="step-cmd">
               <code>agx</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs3Body">打开 TUI 秒查全机历史，或在任意 Agent 里直接提问回忆。</p>
+            <p class="step-body" data-i18n="qs3Body">打开终端总控台查看全部资产，或让任意 Agent 通过 MCP 取用。</p>
           </li>
         </ol>
       </div>
@@ -156,10 +156,10 @@
 
         <div class="wf-controls">
           <div class="segmented segmented-wide" role="tablist" aria-label="Capability switcher">
-            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">MCP 回忆</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">逐轮摘要</button>
+            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">MCP 共享取用</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">摘要与技能</button>
             <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="handoff" data-i18n="capHandoff">跨工具交接</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="share" data-i18n="capShare">脱敏分享</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="share" data-i18n="capShare">同步与分享</button>
           </div>
         </div>
 
@@ -170,7 +170,7 @@
           </div>
           <div class="code-surface">
             <div class="code-head">
-              <span id="wfCodeLabel">MCP Server</span>
+              <span id="wfCodeLabel">MCP Hub</span>
               <button type="button" class="copy-inline" id="wfCopyBtn" data-i18n="copyBtn">复制</button>
             </div>
             <pre><code id="wfCode"></code></pre>
@@ -182,7 +182,7 @@
     <section class="section section-elevated" id="storage">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="stHeading">你的数据，留在你的存储</h2>
+          <h2 data-i18n="stHeading">你的中枢，留在你的存储</h2>
           <p class="section-desc" data-i18n="stDesc">默认仅本机可见；跨机同步前自动脱敏与端到端加密。</p>
         </div>
 
@@ -207,7 +207,7 @@
         <div class="privacy-strip">
           <div class="privacy-item">
             <h3 data-i18n="p1Title">原生目录只读</h3>
-            <p data-i18n="p1Body">绝不改写原日志，索引隔离在 ~/.agx/。</p>
+            <p data-i18n="p1Body">绝不改写原日志，全部资产隔离在 ~/.agx/。</p>
           </div>
           <div class="privacy-item">
             <h3 data-i18n="p2Title">全链路自动脱敏</h3>
@@ -252,7 +252,7 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <span class="brand-mark">agx</span>
-        <span data-i18n="footerTag">MIT License · Local-first context engine</span>
+        <span data-i18n="footerTag">MIT License · Local-first home &amp; hub for AI coding agents</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/acshameless/agx" target="_blank" rel="noopener">GitHub</a>
@@ -263,6 +263,6 @@
     </div>
   </footer>
 
-  <script src="./app.js?v=20261220c"></script>
+  <script src="./app.js?v=20261220d"></script>
 </body>
 </html>
