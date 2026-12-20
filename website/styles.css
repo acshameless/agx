@@ -217,13 +217,14 @@ pre {
 
 .hero-title {
   margin: 0;
-  max-width: 20ch;
-  font-size: clamp(2.5rem, 5.2vw, 4.1rem);
+  max-width: 24ch;
+  font-size: clamp(2.35rem, 4.8vw, 3.85rem);
   font-weight: 700;
-  line-height: 1.08;
+  line-height: 1.1;
   letter-spacing: -0.035em;
   color: var(--ink);
   text-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+  text-wrap: balance;
 }
 
 .hero-copy {
@@ -725,7 +726,7 @@ pre {
 }
 
 .section-head {
-  max-width: 56ch;
+  max-width: 68ch;
   margin-bottom: 2.5rem;
 }
 
@@ -735,6 +736,7 @@ pre {
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.18;
+  text-wrap: balance;
 }
 
 .section-desc {
@@ -772,6 +774,7 @@ pre {
   display: flex;
   align-items: center;
   gap: 0.65rem;
+  min-height: 2.6rem;
 }
 
 .step-num {
@@ -799,6 +802,7 @@ pre {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.62rem 0.78rem;
+  min-height: 3.45rem;
   border-radius: 8px;
   background-color: var(--bg);
   border: 1px solid var(--border);
@@ -957,7 +961,10 @@ pre {
 
 .backend-cmd {
   margin-top: auto;
-  padding: 0.55rem 0.7rem;
+  padding: 0.6rem 0.75rem;
+  min-height: 3.35rem;
+  display: flex;
+  align-items: center;
   border-radius: 7px;
   background-color: var(--bg);
   border: 1px solid var(--border);
@@ -1091,15 +1098,17 @@ pre {
     display: none;
   }
 
-  .install-bar .segmented {
+  .install-bar .segmented,
+  .segmented-wide {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
 
-  .install-bar .seg-btn {
+  .install-bar .seg-btn,
+  .segmented-wide .seg-btn {
     text-align: center;
-    padding: 0.35rem 0.45rem;
+    padding: 0.38rem 0.45rem;
     font-size: 0.8rem;
   }
 
