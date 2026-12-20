@@ -2,176 +2,176 @@ const COPY = {
   zh: {
     navPrism: "理念",
     navQuickstart: "三步上手",
-    navWorkflow: "高频命令",
-    navStorage: "同步",
+    navWorkflow: "日常用法",
+    navStorage: "同步与隐私",
     navInstall: "下载",
-    heroTitle: "所有 AI Agent 的共享中枢",
-    heroCopy: "多 Agent 共用一座本地 Home。思考、记忆、技能与记录统一收口，随时检索、流转与交接。",
+    heroTitle: "让所有 AI Agent，共享同一个家",
+    heroCopy: "在多个 Agent 之间来回切换，不必再重复交代上下文。思考、记忆、技能与记录，全都安静地留在你本地。",
     heroCta: "三步上手",
-    heroInstall: "下载二进制",
-    wbHint: "点击上方 6 个功能标签与内部选项，完整体验 agx 全部交互",
+    heroInstall: "下载安装",
+    wbHint: "点一点上面的标签和选项，提前感受 agx 的日常用法",
     prismHeading: "自然、中枢、唯一",
-    prismDesc: "一束自然光经三棱镜分出赤橙黄绿青蓝紫；多 Agent 的思考、记忆、技能与记录，同样归于 ~/.agx/ 这座唯一本地中枢。",
-    entryHumanTitle: "你的总控台",
-    entryHumanBody: "运行 agx 纵览全机 Agent 的记录、逐轮摘要与技能，按 H 一键交接。",
-    entryAgentTitle: "Agent 共享取用",
-    entryAgentBody: "任意 Agent 通过 MCP 直连中枢，按需取回其他 Agent 的思考与决策。",
-    qsHeading: "三步建好你的 Agent 中枢",
-    qsDesc: "单一 Rust 二进制，无需数据库与常驻进程。",
-    qs1Title: "一键接入本机 Agent",
-    qs1Body: "自动发现主流 Agent，备份原配置并接入同一中枢与 MCP。",
-    qs2Title: "配置高速模型沉淀",
-    qs2Body: "接云端或本地 Ollama，自动提炼逐轮摘要、决策与 SKILL。",
-    qs3Title: "随时查阅与流转",
-    qs3Body: "打开终端总控台查看全部资产，或让任意 Agent 通过 MCP 取用。",
-    wfHeading: "四个高频命令",
-    capMcp: "MCP 共享取用",
+    prismDesc: "一束自然光穿过三棱镜，分出赤橙黄绿青蓝紫；你手里的每个 Agent 各有所长，背后却共用 ~/.agx/ 这一座安静的本地中枢。",
+    entryHumanTitle: "你来翻看：打开终端就能用",
+    entryHumanBody: "敲下 agx，所有项目的对话脉络、逐轮摘要和决定都在眼前，按 H 就能把现场交接给下一个 Agent。",
+    entryAgentTitle: "Agent 自己查：接入即共享",
+    entryAgentBody: "平时完全不用管它。你在 Codex 或 OpenCode 里随口一问，它自己就能翻出昨天在 Claude Code 里定好的方案。",
+    qsHeading: "三步装好，平时几乎感觉不到它的存在",
+    qsDesc: "单个可执行文件，不装数据库，也不占后台常驻。",
+    qs1Title: "接入本机已有的 Agent",
+    qs1Body: "自动认出你装过的 Agent，先备份原配置，再无损接进同一个家。",
+    qs2Title: "顺手配一个轻量模型",
+    qs2Body: "连上低价云端模型或本地 Ollama，聊完自动整理逐轮摘要与经验；没网也能离线跑。",
+    qs3Title: "照常干活，需要时唤出",
+    qs3Body: "随时敲 agx 打开终端翻记录、换工具接着干，或者直接让 Agent 自己去查。",
+    wfHeading: "日常最常用的四件事",
+    capMcp: "跨工具回忆",
     capDistill: "摘要与技能",
-    capHandoff: "跨工具交接",
+    capHandoff: "换 Agent 接着干",
     capShare: "同步与分享",
     copyBtn: "复制",
     copiedBtn: "已复制",
-    stHeading: "你的中枢，留在你的存储",
-    stDesc: "默认仅本机可见；跨机同步前自动脱敏与端到端加密。",
+    stHeading: "你的记录，只留在你自己的地方",
+    stDesc: "默认只在本地，不上传任何服务器；要跨设备同步时，直接接你自己的网盘、对象存储或私有仓库。",
     stLocalTarget: "iCloud · Syncthing · Dropbox · NAS",
     stS3Target: "AWS S3 · Cloudflare R2 · MinIO · B2",
     stGitTarget: "GitHub · GitLab · Gitea 私有仓库",
-    p1Title: "原生目录只读",
-    p1Body: "绝不改写原日志，全部资产隔离在 ~/.agx/。",
-    p2Title: "全链路自动脱敏",
-    p2Body: "出站前统一擦除 API Key、JWT 与密码。",
-    p3Title: "客户端零知识加密",
-    p3Body: "XChaCha20-Poly1305 加密 + 按轮次裁剪。",
-    inHeading: "单一二进制，开箱即用",
-    inDesc: "支持 macOS、Linux 与 Windows，也可放 TOML 扩展任意 Agent。",
+    p1Title: "绝不动你的原文件",
+    p1Body: "所有 Agent 的原始日志只读不改，整理出来的索引和摘要都收在 ~/.agx/。",
+    p2Title: "敏感信息自动抹掉",
+    p2Body: "API Key、Token 和数据库密码在同步、分享或发给模型前都会自动清理。",
+    p3Title: "加密后才离开本机",
+    p3Body: "支持端到端加密（XChaCha20-Poly1305）和按轮次裁剪，云端只存密文。",
+    inHeading: "一个文件，下载即用",
+    inDesc: "支持 macOS、Linux 和 Windows；想接入其他小众 Agent，放一份 TOML 配置就行。",
     releasesBtn: "GitHub Releases",
-    footerTag: "MIT License · 所有 AI 编程 Agent 的本地共享中枢",
+    footerTag: "MIT License · 所有 AI Agent 的本地共享之家",
     footArch: "架构设计",
     footAdapter: "适配器指南",
     caps: {
       mcp: {
-        title: "让所有 Agent 共用同一座中枢资产",
+        title: "在任何 Agent 里，随口问起昨天的决定",
         points: [
-          "跑一次 agx init，主流 Agent 自动接入本地 MCP 中枢",
-          "按轮次精准取用其他 Agent 的思考与决策，不塞爆上下文窗口"
+          "跑完 agx init，每个 Agent 都能直接查共享记录",
+          "只精准取出相关的几轮对话，不把整份原始日志塞进窗口"
         ],
         label: "MCP Hub",
-        code: `# 自动发现本机 Agent 并接入中枢与钩子\nagx init\n\n# 或按项目启动本地 MCP 中枢\nagx mcp --workspace /path/to/repo`
+        code: `# 认出本机已装的 Agent，一键接进共享中枢\nagx init\n\n# 也可以只针对当前项目启动 MCP 服务\nagx mcp --workspace /path/to/repo`
       },
       distill: {
-        title: "自动提炼逐轮摘要，沉淀可复用 SKILL.md",
+        title: "不用翻几百行聊天记录，踩过的坑一键变成 SKILL",
         points: [
-          "支持 DeepSeek / Ollama / OpenAI，断网静默回退离线",
-          "混合 BM25 与向量检索，秒查任意历史记录与教训"
+          "每次对话自动按轮次整理要点，关键决定和教训一起留档",
+          "支持关键词与语义混合搜过去，也能把多次排障合成 SKILL.md"
         ],
         label: "Summary & Skills",
-        code: `# 一键配置高速蒸馏模型\nagx config --distiller-preset deepseek\n\n# 跨全部 Agent 混合检索历史资产\nagx search "retry backoff jitter" --limit 5\n\n# 将多次排障沉淀为通用 SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
+        code: `# 配一个轻量模型帮你在后台整理摘要\nagx config --distiller-preset deepseek\n\n# 跨全部 Agent 搜过去的排查记录\nagx search "retry backoff jitter" --limit 5\n\n# 把几次踩坑合成为一份团队可复用的 SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
       },
       handoff: {
-        title: "带环境差异检查的无损跨 Agent 交接",
+        title: "换工具、换电脑，现场和思路都不丢",
         points: [
-          "自动核对目录、Git 分支与 MCP 差异，无缝换工具接着干",
-          "支持 --turns 裁剪或从第 N 轮分叉平行探索"
+          "交接前先帮你核对目录、Git 分支和 MCP 环境，避免新 Agent 瞎改",
+          "可以从第 N 轮分叉出两条路，让两个 Agent 同时试不同方案"
         ],
-        label: "Cross-Agent Handoff",
-        code: `# 将 Claude Code 会话交接给 Codex 并启动\nagx handoff cc-auth-fix --to codex --launch\n\n# 从第 8 轮分叉平行对比不同实现\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
+        label: "Handoff & Fork",
+        code: `# 把 Claude Code 的现场交给 Codex 接着写\nagx handoff cc-auth-fix --to codex --launch\n\n# 从第 8 轮分叉，让 OpenCode 顺手试试另一条思路\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
       },
       share: {
-        title: "多机加密同步，一键生成脱敏 PR 附件",
+        title: "自己多台电脑同步，也能放心发给朋友或贴进 PR",
         points: [
-          "agx pr 导出带逐轮摘要与决策的 Markdown 附件",
-          "全链路自动脱敏，支持 --turns 只分享核心轮次"
+          "一键导出干净的排查摘要附在 PR 里，讲清当初为什么这么改",
+          "发出去之前自动抹掉密钥，还能只挑关键的几轮分享"
         ],
         label: "Sync & Share",
-        code: `# 复制脱敏 PR 思维链附件\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# 端到端加密并仅同步核心轮次\nagx share cc-auth-fix --turns 4..10 --push`
+        code: `# 复制一份脱敏后的 PR 排查摘要\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# 加密后只同步关键的几轮到自己的存储\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
   },
   en: {
-    navPrism: "Concept",
+    navPrism: "Philosophy",
     navQuickstart: "Quickstart",
-    navWorkflow: "Commands",
-    navStorage: "Sync",
-    navInstall: "Install",
-    heroTitle: "One home hub for every AI agent.",
-    heroCopy: "A shared local home for all your agents. Unify thinking, memory, skills, and history.",
-    heroCta: "Start in 3 steps",
+    navWorkflow: "Daily Use",
+    navStorage: "Sync & Privacy",
+    navInstall: "Download",
+    heroTitle: "One shared home for every AI agent.",
+    heroCopy: "Switch between coding agents without repeating yourself. Their thinking, memory, skills, and history stay quietly together on your machine.",
+    heroCta: "Get started",
     heroInstall: "Download",
-    wbHint: "Explore all 6 interactive tabs and inner controls to preview every agx capability",
+    wbHint: "Click through the 6 tabs and inner pills to try every agx workflow",
     prismHeading: "Natural. Central. Singular.",
-    prismDesc: "Like natural white light dispersing cleanly through one prism—every agent's thinking, memory, skills, and history converge in ~/.agx/.",
-    entryHumanTitle: "Your command desk",
-    entryHumanBody: "Run agx to browse every agent's history, turn summaries, and skills, or press H to hand off.",
-    entryAgentTitle: "Shared agent access",
-    entryAgentBody: "Any agent connects via MCP to pull another agent's reasoning and decisions on demand.",
-    qsHeading: "Build your agent hub in 3 steps.",
-    qsDesc: "One static Rust binary. Zero database, zero daemon.",
-    qs1Title: "Wire local agents",
-    qs1Body: "Auto-detects installed agents, backs up configs, and connects them to one hub.",
-    qs2Title: "Enable fast distillation",
-    qs2Body: "Connect cloud or local Ollama to distill turn summaries, decisions, and skills.",
-    qs3Title: "Browse or share on demand",
-    qs3Body: "Open agx TUI anytime, or let any agent pull shared context over MCP.",
-    wfHeading: "Four daily commands.",
-    capMcp: "MCP Hub",
+    prismDesc: "One beam of natural light splits cleanly through a prism into seven colors—each agent plays to its strength while sharing ~/.agx/ as one quiet local home.",
+    entryHumanTitle: "For you: a calm terminal desk",
+    entryHumanBody: "Run agx to scan every project's conversation history, turn summaries, and decisions—then press H to hand the baton to another agent.",
+    entryAgentTitle: "For your agents: shared on demand",
+    entryAgentBody: "Stays out of your way all day. Ask Codex or OpenCode about yesterday's design and it quietly pulls the exact turns from Claude Code.",
+    qsHeading: "Set up in three steps, then forget it's there.",
+    qsDesc: "One standalone binary. No database to maintain, no daemon to babysit.",
+    qs1Title: "Connect the agents you already use",
+    qs1Body: "Finds installed agents automatically, backs up existing configs, and brings them into one home.",
+    qs2Title: "Attach a lightweight model",
+    qs2Body: "Point to a fast cloud model or local Ollama to distill turn summaries and lessons automatically, with offline fallback.",
+    qs3Title: "Work normally, call it when needed",
+    qs3Body: "Run agx whenever you want to browse history or switch tools—or let any agent look things up over MCP.",
+    wfHeading: "Four things you'll use every day.",
+    capMcp: "Cross-Agent Recall",
     capDistill: "Summaries & Skills",
-    capHandoff: "Handoff",
+    capHandoff: "Switch Agents",
     capShare: "Sync & Share",
     copyBtn: "Copy",
     copiedBtn: "Copied",
-    stHeading: "Your hub, your storage.",
-    stDesc: "Local-only by default. Redacted and encrypted before sync.",
+    stHeading: "Your history stays where you put it.",
+    stDesc: "Local-only by default, with no hosted servers. When you want multi-machine sync, bring your own folder, bucket, or private repo.",
     stLocalTarget: "iCloud · Syncthing · Dropbox · NAS",
     stS3Target: "AWS S3 · Cloudflare R2 · MinIO · B2",
     stGitTarget: "Private GitHub · GitLab · Gitea",
-    p1Title: "Read-only native logs",
-    p1Body: "Never mutates agent files. All state stays in ~/.agx/.",
-    p2Title: "Automatic redaction",
-    p2Body: "Scrubs API keys, JWTs, and passwords before upload.",
-    p3Title: "Zero-knowledge E2EE",
-    p3Body: "XChaCha20-Poly1305 encryption plus --turns trimming.",
-    inHeading: "One binary. Zero dependencies.",
-    inDesc: "macOS, Linux, and Windows. Drop a TOML file to add any agent.",
+    p1Title: "Never touches native files",
+    p1Body: "Agent logs stay strictly read-only. Every index and summary lives cleanly under ~/.agx/.",
+    p2Title: "Secrets scrubbed automatically",
+    p2Body: "API keys, tokens, and database passwords are stripped before sync, sharing, or model calls.",
+    p3Title: "Encrypted before it leaves",
+    p3Body: "Optional XChaCha20-Poly1305 encryption plus turn-range slicing keeps cloud buckets ciphertext-only.",
+    inHeading: "One binary, ready to run.",
+    inDesc: "Works on macOS, Linux, and Windows. Drop a small TOML file in ~/.agx/adapters/ to add any other agent.",
     releasesBtn: "GitHub Releases",
-    footerTag: "MIT License · Local-first home & hub for AI coding agents",
+    footerTag: "MIT License · One shared local home for AI coding agents",
     footArch: "Architecture",
     footAdapter: "Adapter Guide",
     caps: {
       mcp: {
-        title: "Let every agent share one local hub.",
+        title: "Ask any agent about yesterday's decision.",
         points: [
-          "Run agx init once to wire local MCP across detected agents",
-          "Loads exact redacted turns instead of raw log dumps"
+          "Run agx init once so every agent can look up shared history",
+          "Loads only the exact turns needed instead of dumping raw logs"
         ],
         label: "MCP Hub",
-        code: `# Auto-detect installed agents and wire hub + hooks\nagx init\n\n# Or run the local MCP hub scoped to a repo\nagx mcp --workspace /path/to/repo`
+        code: `# Detect installed agents and connect them to one local hub\nagx init\n\n# Or scope the MCP hub to a single repository\nagx mcp --workspace /path/to/repo`
       },
       distill: {
-        title: "Turn-by-turn summaries and reusable SKILL.md.",
+        title: "Skip scrolling raw logs—turn fixes into reusable skills.",
         points: [
-          "Works with DeepSeek, Ollama, or OpenAI plus offline fallback",
-          "Hybrid BM25 and vector search across every agent"
+          "Summarizes every conversation turn-by-turn with key decisions",
+          "Search with BM25 + vectors, or distill solved sessions into SKILL.md"
         ],
         label: "Summary & Skills",
-        code: `# Configure a fast distillation model\nagx config --distiller-preset deepseek\n\n# Hybrid search across every agent\nagx search "retry backoff jitter" --limit 5\n\n# Distill solved sessions into a reusable SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
+        code: `# Attach a fast model to summarize conversations in the background\nagx config --distiller-preset deepseek\n\n# Search across every agent's history\nagx search "retry backoff jitter" --limit 5\n\n# Distill solved debugging runs into a reusable SKILL.md\nagx distill --sessions cc-01,oc-04 --format skill -o ./SKILL.md`
       },
       handoff: {
-        title: "Lossless cross-agent handoff with EnvDiff.",
+        title: "Switch tools or machines without losing the thread.",
         points: [
-          "Verifies repo path, git branch, and MCP diffs before launch",
-          "Trim with --turns or fork from turn N to compare approaches"
+          "Checks repo path, git branch, and MCP tools before the next agent starts",
+          "Fork from turn N to let two agents explore competing designs in parallel"
         ],
-        label: "Cross-Agent Handoff",
-        code: `# Hand off a Claude Code session to Codex and launch\nagx handoff cc-auth-fix --to codex --launch\n\n# Fork from turn 8 to test an alternate approach\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
+        label: "Handoff & Fork",
+        code: `# Hand a Claude Code session to Codex and launch right into it\nagx handoff cc-auth-fix --to codex --launch\n\n# Fork from turn 8 so OpenCode can try an alternate design\nagx fork cc-auth-fix --from-turn 8 --name try-jwt --to opencode`
       },
       share: {
-        title: "Encrypted sync and redacted PR attachments.",
+        title: "Sync across your own machines, or attach context to a PR.",
         points: [
-          "agx pr exports clean Markdown with turn summaries and decisions",
-          "Redacts secrets automatically and slices to --turns S..E"
+          "Export clean, redacted reasoning summaries for teammates and reviewers",
+          "Scrubs secrets automatically and trims to just the turns that matter"
         ],
         label: "Sync & Share",
-        code: `# Copy a redacted PR reasoning attachment\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# Push an encrypted, trimmed turn range\nagx share cc-auth-fix --turns 4..10 --push`
+        code: `# Copy a redacted reasoning summary for your pull request\nagx pr cc-auth-fix --turns 4..10 --copy\n\n# Encrypt and push only the decisive turns to your storage\nagx share cc-auth-fix --turns 4..10 --push`
       }
     }
   }
@@ -673,12 +673,16 @@ const wb = document.getElementById("workbench");
 if (wb) {
   wb.addEventListener("keydown", (e) => {
     if (currentView !== "hub") return;
+    const filteredLen = (currentAgentFilter === "all"
+      ? CONTEXT_ROWS
+      : CONTEXT_ROWS.filter((r) => r.agent === currentAgentFilter)).length;
+    if (!filteredLen) return;
     if (e.key === "j" || e.key === "ArrowDown") {
-      currentRow = (currentRow + 1) % CONTEXT_ROWS.length;
+      currentRow = (currentRow + 1) % filteredLen;
       renderWorkbench();
       e.preventDefault();
     } else if (e.key === "k" || e.key === "ArrowUp") {
-      currentRow = (currentRow - 1 + CONTEXT_ROWS.length) % CONTEXT_ROWS.length;
+      currentRow = (currentRow - 1 + filteredLen) % filteredLen;
       renderWorkbench();
       e.preventDefault();
     }

@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>agx</title>
-  <meta name="description" content="One local home hub for every AI coding agent. Unify thinking, memory, skills, and history—read-only on native logs.">
+  <meta name="description" content="One shared local home for every AI coding agent. Keep thinking, memory, skills, and history together without touching native logs.">
   <meta property="og:title" content="agx">
-  <meta property="og:description" content="One local home hub for every AI coding agent.">
+  <meta property="og:description" content="One shared local home for every AI coding agent.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23090B10' stroke='%2338BDF8' stroke-width='1.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23F3F5F8' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261220e">
+  <link rel="stylesheet" href="./styles.css?v=20261220f">
 </head>
 <body>
   <header class="site-header" id="siteHeader">
@@ -23,8 +23,8 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#prism" data-i18n="navPrism">理念</a>
         <a href="#quickstart" data-i18n="navQuickstart">三步上手</a>
-        <a href="#workflow" data-i18n="navWorkflow">高频命令</a>
-        <a href="#storage" data-i18n="navStorage">同步</a>
+        <a href="#workflow" data-i18n="navWorkflow">日常用法</a>
+        <a href="#storage" data-i18n="navStorage">同步与隐私</a>
         <a href="#install" data-i18n="navInstall">下载</a>
       </nav>
       <div class="header-actions">
@@ -40,15 +40,15 @@
   <main id="top">
     <section class="hero" id="heroStage">
       <div class="hero-media" aria-hidden="true">
-        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220e" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
+        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg?v=20261220f" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
         <div class="hero-vignette"></div>
       </div>
       <div class="container hero-inner">
-        <h1 class="hero-title" data-i18n="heroTitle">所有 AI Agent 的共享中枢</h1>
-        <p class="hero-copy" data-i18n="heroCopy">多 Agent 共用一座本地 Home。思考、记忆、技能与记录统一收口，随时检索、流转与交接。</p>
+        <h1 class="hero-title" data-i18n="heroTitle">让所有 AI Agent，共享同一个家</h1>
+        <p class="hero-copy" data-i18n="heroCopy">在多个 Agent 之间来回切换，不必再重复交代上下文。思考、记忆、技能与记录，全都安静地留在你本地。</p>
         <div class="hero-cta">
           <a class="btn-primary" href="#quickstart" data-i18n="heroCta">三步上手</a>
-          <a class="btn-ghost" href="#install" data-i18n="heroInstall">下载二进制</a>
+          <a class="btn-ghost" href="#install" data-i18n="heroInstall">下载安装</a>
         </div>
 
         <div class="workbench" id="workbench" tabindex="0" aria-label="Interactive agx TUI preview">
@@ -73,7 +73,7 @@
 
           <div class="wb-footer">
             <span class="wb-crumb" id="wbCrumb">&lt;hub&gt;</span>
-            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击上方 6 个功能标签与内部选项，完整体验 agx 全部交互</span>
+            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点一点上面的标签和选项，提前感受 agx 的日常用法</span>
           </div>
         </div>
       </div>
@@ -83,23 +83,23 @@
       <div class="container">
         <div class="prism-stage">
           <div class="prism-frame">
-            <img class="prism-img" id="prismImg" src="./assets/prism-spectrum.svg?v=20261220e" alt="A single beam of natural white light dispersing through a crystal glass prism into a seven-color spectrum" width="1280" height="720" loading="lazy" decoding="async">
+            <img class="prism-img" id="prismImg" src="./assets/prism-spectrum.svg?v=20261220f" alt="A single beam of natural white light dispersing through a crystal glass prism into a seven-color spectrum" width="1280" height="720" loading="lazy" decoding="async">
             <div class="prism-fade" aria-hidden="true"></div>
           </div>
           <div class="prism-caption">
             <h2 data-i18n="prismHeading">自然、中枢、唯一</h2>
-            <p class="section-desc" data-i18n="prismDesc">一束自然光经三棱镜分出赤橙黄绿青蓝紫；多 Agent 的思考、记忆、技能与记录，同样归于 ~/.agx/ 这座唯一本地中枢。</p>
+            <p class="section-desc" data-i18n="prismDesc">一束自然光穿过三棱镜，分出赤橙黄绿青蓝紫；你手里的每个 Agent 各有所长，背后却共用 ~/.agx/ 这一座安静的本地中枢。</p>
           </div>
         </div>
 
         <div class="dual-entry">
           <article class="entry-col">
-            <h3 data-i18n="entryHumanTitle">你的总控台</h3>
-            <p data-i18n="entryHumanBody">运行 agx 纵览全机 Agent 的记录、逐轮摘要与技能，按 H 一键交接。</p>
+            <h3 data-i18n="entryHumanTitle">你来翻看：打开终端就能用</h3>
+            <p data-i18n="entryHumanBody">敲下 agx，所有项目的对话脉络、逐轮摘要和决定都在眼前，按 H 就能把现场交接给下一个 Agent。</p>
           </article>
           <article class="entry-col">
-            <h3 data-i18n="entryAgentTitle">Agent 共享取用</h3>
-            <p data-i18n="entryAgentBody">任意 Agent 通过 MCP 直连中枢，按需取回其他 Agent 的思考与决策。</p>
+            <h3 data-i18n="entryAgentTitle">Agent 自己查：接入即共享</h3>
+            <p data-i18n="entryAgentBody">平时完全不用管它。你在 Codex 或 OpenCode 里随口一问，它自己就能翻出昨天在 Claude Code 里定好的方案。</p>
           </article>
         </div>
       </div>
@@ -108,43 +108,43 @@
     <section class="section section-elevated" id="quickstart">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="qsHeading">三步建好你的 Agent 中枢</h2>
-          <p class="section-desc" data-i18n="qsDesc">单一 Rust 二进制，无需数据库与常驻进程。</p>
+          <h2 data-i18n="qsHeading">三步装好，平时几乎感觉不到它的存在</h2>
+          <p class="section-desc" data-i18n="qsDesc">单个可执行文件，不装数据库，也不占后台常驻。</p>
         </div>
 
         <ol class="steps-grid">
           <li class="step-card">
             <div class="step-head">
               <span class="step-num">01</span>
-              <h3 data-i18n="qs1Title">一键接入本机 Agent</h3>
+              <h3 data-i18n="qs1Title">接入本机已有的 Agent</h3>
             </div>
             <div class="step-cmd">
               <code>agx init</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx init" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs1Body">自动发现主流 Agent，备份原配置并接入同一中枢与 MCP。</p>
+            <p class="step-body" data-i18n="qs1Body">自动认出你装过的 Agent，先备份原配置，再无损接进同一个家。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
               <span class="step-num">02</span>
-              <h3 data-i18n="qs2Title">配置高速模型沉淀</h3>
+              <h3 data-i18n="qs2Title">顺手配一个轻量模型</h3>
             </div>
             <div class="step-cmd">
               <code>agx config --distiller-preset deepseek</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx config --distiller-preset deepseek" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs2Body">接云端或本地 Ollama，自动提炼逐轮摘要、决策与 SKILL。</p>
+            <p class="step-body" data-i18n="qs2Body">连上低价云端模型或本地 Ollama，聊完自动整理逐轮摘要与经验；没网也能离线跑。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
               <span class="step-num">03</span>
-              <h3 data-i18n="qs3Title">随时查阅与流转</h3>
+              <h3 data-i18n="qs3Title">照常干活，需要时唤出</h3>
             </div>
             <div class="step-cmd">
               <code>agx</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx" data-i18n="copyBtn">复制</button>
             </div>
-            <p class="step-body" data-i18n="qs3Body">打开终端总控台查看全部资产，或让任意 Agent 通过 MCP 取用。</p>
+            <p class="step-body" data-i18n="qs3Body">随时敲 agx 打开终端翻记录、换工具接着干，或者直接让 Agent 自己去查。</p>
           </li>
         </ol>
       </div>
@@ -153,14 +153,14 @@
     <section class="section" id="workflow">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="wfHeading">四个高频命令</h2>
+          <h2 data-i18n="wfHeading">日常最常用的四件事</h2>
         </div>
 
         <div class="wf-controls">
           <div class="segmented segmented-wide" role="tablist" aria-label="Capability switcher">
-            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">MCP 共享取用</button>
+            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">跨工具回忆</button>
             <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">摘要与技能</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="handoff" data-i18n="capHandoff">跨工具交接</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="handoff" data-i18n="capHandoff">换 Agent 接着干</button>
             <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="share" data-i18n="capShare">同步与分享</button>
           </div>
         </div>
@@ -184,8 +184,8 @@
     <section class="section section-elevated" id="storage">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="stHeading">你的中枢，留在你的存储</h2>
-          <p class="section-desc" data-i18n="stDesc">默认仅本机可见；跨机同步前自动脱敏与端到端加密。</p>
+          <h2 data-i18n="stHeading">你的记录，只留在你自己的地方</h2>
+          <p class="section-desc" data-i18n="stDesc">默认只在本地，不上传任何服务器；要跨设备同步时，直接接你自己的网盘、对象存储或私有仓库。</p>
         </div>
 
         <div class="backend-grid">
@@ -208,16 +208,16 @@
 
         <div class="privacy-strip">
           <div class="privacy-item">
-            <h3 data-i18n="p1Title">原生目录只读</h3>
-            <p data-i18n="p1Body">绝不改写原日志，全部资产隔离在 ~/.agx/。</p>
+            <h3 data-i18n="p1Title">绝不动你的原文件</h3>
+            <p data-i18n="p1Body">所有 Agent 的原始日志只读不改，整理出来的索引和摘要都收在 ~/.agx/。</p>
           </div>
           <div class="privacy-item">
-            <h3 data-i18n="p2Title">全链路自动脱敏</h3>
-            <p data-i18n="p2Body">出站前统一擦除 API Key、JWT 与密码。</p>
+            <h3 data-i18n="p2Title">敏感信息自动抹掉</h3>
+            <p data-i18n="p2Body">API Key、Token 和数据库密码在同步、分享或发给模型前都会自动清理。</p>
           </div>
           <div class="privacy-item">
-            <h3 data-i18n="p3Title">客户端零知识加密</h3>
-            <p data-i18n="p3Body">XChaCha20-Poly1305 加密 + 按轮次裁剪。</p>
+            <h3 data-i18n="p3Title">加密后才离开本机</h3>
+            <p data-i18n="p3Body">支持端到端加密（XChaCha20-Poly1305）和按轮次裁剪，云端只存密文。</p>
           </div>
         </div>
       </div>
@@ -226,8 +226,8 @@
     <section class="section" id="install">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="inHeading">单一二进制，开箱即用</h2>
-          <p class="section-desc" data-i18n="inDesc">支持 macOS、Linux 与 Windows，也可放 TOML 扩展任意 Agent。</p>
+          <h2 data-i18n="inHeading">一个文件，下载即用</h2>
+          <p class="section-desc" data-i18n="inDesc">支持 macOS、Linux 和 Windows；想接入其他小众 Agent，放一份 TOML 配置就行。</p>
         </div>
 
         <div class="code-surface install-surface">
@@ -254,7 +254,7 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <span class="brand-mark">agx</span>
-        <span data-i18n="footerTag">MIT License · Local-first home &amp; hub for AI coding agents</span>
+        <span data-i18n="footerTag">MIT License · 所有 AI Agent 的本地共享之家</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/acshameless/agx" target="_blank" rel="noopener">GitHub</a>
@@ -265,6 +265,6 @@
     </div>
   </footer>
 
-  <script src="./app.js?v=20261220e"></script>
+  <script src="./app.js?v=20261220f"></script>
 </body>
 </html>
