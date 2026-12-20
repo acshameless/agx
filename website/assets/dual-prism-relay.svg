@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" width="1280" height="560" fill="none">
+  <defs>
+    <radialGradient id="stageBg" cx="50%" cy="48%" r="60%">
+      <stop offset="0%" stop-color="#1e1a16"/>
+      <stop offset="55%" stop-color="#12100e"/>
+      <stop offset="100%" stop-color="#0b0a09"/>
+    </radialGradient>
+    <linearGradient id="floorBg" x1="0" y1="408" x2="0" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#151310" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0b0a09" stop-opacity="1"/>
+    </linearGradient>
+
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="wide" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <!-- Left incoming 7-color spectrum (converging into Prism 1) -->
+    <linearGradient id="lRed" x1="0" y1="158" x2="314" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.06"/><stop offset="40%" stop-color="#ef4444" stop-opacity="0.72"/><stop offset="100%" stop-color="#ff7a7a" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lOrg" x1="0" y1="194" x2="311" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.06"/><stop offset="40%" stop-color="#f97316" stop-opacity="0.72"/><stop offset="100%" stop-color="#ffb366" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lYel" x1="0" y1="230" x2="308" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#facc15" stop-opacity="0.06"/><stop offset="40%" stop-color="#facc15" stop-opacity="0.72"/><stop offset="100%" stop-color="#fef08a" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lGrn" x1="0" y1="266" x2="305" y2="278" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.06"/><stop offset="40%" stop-color="#22c55e" stop-opacity="0.72"/><stop offset="100%" stop-color="#86efac" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lCyn" x1="0" y1="302" x2="302" y2="286" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.06"/><stop offset="40%" stop-color="#06b6d4" stop-opacity="0.72"/><stop offset="100%" stop-color="#67e8f9" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lBlu" x1="0" y1="338" x2="299" y2="294" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.06"/><stop offset="40%" stop-color="#3b82f6" stop-opacity="0.72"/><stop offset="100%" stop-color="#93c5fd" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="lVio" x1="0" y1="374" x2="296" y2="302" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.06"/><stop offset="40%" stop-color="#8b5cf6" stop-opacity="0.72"/><stop offset="100%" stop-color="#c4b5fd" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <!-- Center unified natural white beam (Hub) -->
+    <linearGradient id="centerBeam" x1="454" y1="278" x2="826" y2="278" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fffdf8" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#fffdf8" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <!-- Right outgoing 7-color spectrum (dispersing from Prism 2) -->
+    <linearGradient id="rRed" x1="966" y1="254" x2="1280" y2="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff7a7a" stop-opacity="0.95"/><stop offset="60%" stop-color="#ef4444" stop-opacity="0.72"/><stop offset="100%" stop-color="#ef4444" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rOrg" x1="969" y1="262" x2="1280" y2="194" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffb366" stop-opacity="0.95"/><stop offset="60%" stop-color="#f97316" stop-opacity="0.72"/><stop offset="100%" stop-color="#f97316" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rYel" x1="972" y1="270" x2="1280" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95"/><stop offset="60%" stop-color="#facc15" stop-opacity="0.72"/><stop offset="100%" stop-color="#facc15" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rGrn" x1="975" y1="278" x2="1280" y2="266" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86efac" stop-opacity="0.95"/><stop offset="60%" stop-color="#22c55e" stop-opacity="0.72"/><stop offset="100%" stop-color="#22c55e" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rCyn" x1="978" y1="286" x2="1280" y2="302" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.95"/><stop offset="60%" stop-color="#06b6d4" stop-opacity="0.72"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rBlu" x1="981" y1="294" x2="1280" y2="338" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.95"/><stop offset="60%" stop-color="#3b82f6" stop-opacity="0.72"/><stop offset="100%" stop-color="#3b82f6" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="rVio" x1="984" y1="302" x2="1280" y2="374" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.95"/><stop offset="60%" stop-color="#8b5cf6" stop-opacity="0.72"/><stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <linearGradient id="glassFill" x1="0" y1="128" x2="0" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff8ee" stop-opacity="0.18"/>
+      <stop offset="48%" stop-color="#28231d" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#110f0d" stop-opacity="0.62"/>
+    </linearGradient>
+    <linearGradient id="edgeHi" x1="0" y1="412" x2="0" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Studio background & floor -->
+  <rect width="1280" height="560" fill="url(#stageBg)"/>
+  <rect x="0" y="410" width="1280" height="150" fill="url(#floorBg)"/>
+  <line x1="0" y1="411" x2="1280" y2="411" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Subtle floor shadows under both prisms -->
+  <ellipse cx="380" cy="422" rx="160" ry="18" fill="#000000" fill-opacity="0.6" filter="url(#wide)"/>
+  <ellipse cx="900" cy="422" rx="160" ry="18" fill="#000000" fill-opacity="0.6" filter="url(#wide)"/>
+
+  <!-- 1. Left Incoming 7-Color Spectrum (Converging from agents into Prism 1) -->
+  <g filter="url(#glow)">
+    <polygon points="0,148 316,251 314,258 0,172" fill="url(#lRed)"/>
+    <polygon points="0,184 313,259 311,266 0,208" fill="url(#lOrg)"/>
+    <polygon points="0,220 310,267 308,274 0,244" fill="url(#lYel)"/>
+    <polygon points="0,256 307,275 305,282 0,280" fill="url(#lGrn)"/>
+    <polygon points="0,292 304,283 302,290 0,316" fill="url(#lCyn)"/>
+    <polygon points="0,328 301,291 299,298 0,352" fill="url(#lBlu)"/>
+    <polygon points="0,364 298,299 296,306 0,388" fill="url(#lVio)"/>
+  </g>
+  <g opacity="0.82" stroke-linecap="round">
+    <line x1="0" y1="160" x2="315" y2="254" stroke="#fca5a5" stroke-width="1.3"/>
+    <line x1="0" y1="196" x2="312" y2="262" stroke="#fdba74" stroke-width="1.3"/>
+    <line x1="0" y1="232" x2="309" y2="270" stroke="#fef08a" stroke-width="1.3"/>
+    <line x1="0" y1="268" x2="306" y2="278" stroke="#86efac" stroke-width="1.3"/>
+    <line x1="0" y1="304" x2="303" y2="286" stroke="#67e8f9" stroke-width="1.3"/>
+    <line x1="0" y1="340" x2="300" y2="294" stroke="#93c5fd" stroke-width="1.3"/>
+    <line x1="0" y1="376" x2="297" y2="302" stroke="#c4b5fd" stroke-width="1.3"/>
+  </g>
+
+  <!-- 2. Center Unified Pure Natural White Beam (agx Hub) -->
+  <g filter="url(#wide)" opacity="0.35">
+    <rect x="448" y="266" width="384" height="24" fill="#fff7ea"/>
+  </g>
+  <g filter="url(#glow)">
+    <rect x="454" y="273" width="372" height="10" fill="url(#centerBeam)"/>
+  </g>
+  <line x1="454" y1="278" x2="826" y2="278" stroke="#ffffff" stroke-width="2.4"/>
+
+  <!-- Subtle central hub node ring on the pure white beam -->
+  <circle cx="640" cy="278" r="24" fill="#12100e" fill-opacity="0.82" stroke="#f3efe8" stroke-opacity="0.28" stroke-width="1.2"/>
+  <circle cx="640" cy="278" r="5" fill="#ffffff" filter="url(#soft)"/>
+
+  <!-- 3. Right Outgoing 7-Color Spectrum (Relaying from Prism 2 to any other agent) -->
+  <g filter="url(#glow)">
+    <polygon points="964,251 1280,148 1280,172 966,258" fill="url(#rRed)"/>
+    <polygon points="967,259 1280,184 1280,208 969,266" fill="url(#rOrg)"/>
+    <polygon points="970,267 1280,220 1280,244 972,274" fill="url(#rYel)"/>
+    <polygon points="973,275 1280,256 1280,280 975,282" fill="url(#rGrn)"/>
+    <polygon points="976,283 1280,292 1280,316 978,290" fill="url(#rCyn)"/>
+    <polygon points="979,291 1280,328 1280,352 981,298" fill="url(#rBlu)"/>
+    <polygon points="982,299 1280,364 1280,388 984,306" fill="url(#rVio)"/>
+  </g>
+  <g opacity="0.82" stroke-linecap="round">
+    <line x1="965" y1="254" x2="1280" y2="160" stroke="#fca5a5" stroke-width="1.3"/>
+    <line x1="968" y1="262" x2="1280" y2="196" stroke="#fdba74" stroke-width="1.3"/>
+    <line x1="971" y1="270" x2="1280" y2="232" stroke="#fef08a" stroke-width="1.3"/>
+    <line x1="974" y1="278" x2="1280" y2="268" stroke="#86efac" stroke-width="1.3"/>
+    <line x1="977" y1="286" x2="1280" y2="304" stroke="#67e8f9" stroke-width="1.3"/>
+    <line x1="980" y1="294" x2="1280" y2="340" stroke="#93c5fd" stroke-width="1.3"/>
+    <line x1="983" y1="302" x2="1280" y2="376" stroke="#c4b5fd" stroke-width="1.3"/>
+  </g>
+
+  <!-- 4. Left Crystal Prism (Converge: Spectrum -> Unified Light) -->
+  <polygon points="380,128 222,410 538,410" fill="url(#glassFill)"/>
+  <polygon points="300,253 456,274 456,282 296,304" fill="#fffdf8" fill-opacity="0.45" filter="url(#soft)"/>
+  <polygon points="380,164 254,390 506,390" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.1"/>
+  <line x1="222" y1="410" x2="380" y2="128" stroke="url(#edgeHi)" stroke-width="2"/>
+  <line x1="380" y1="128" x2="538" y2="410" stroke="url(#edgeHi)" stroke-width="2" stroke-opacity="0.72"/>
+  <line x1="222" y1="410" x2="538" y2="410" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>
+  <circle cx="456" cy="278" r="4.5" fill="#ffffff" filter="url(#soft)"/>
+
+  <!-- 5. Right Crystal Prism (Relay: Unified Light -> Spectrum) -->
+  <polygon points="900,128 742,410 1058,410" fill="url(#glassFill)"/>
+  <polygon points="824,274 980,253 984,304 824,282" fill="#fffdf8" fill-opacity="0.45" filter="url(#soft)"/>
+  <polygon points="900,164 774,390 1026,390" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.1"/>
+  <line x1="742" y1="410" x2="900" y2="128" stroke="url(#edgeHi)" stroke-width="2" stroke-opacity="0.72"/>
+  <line x1="900" y1="128" x2="1058" y2="410" stroke="url(#edgeHi)" stroke-width="2"/>
+  <line x1="742" y1="410" x2="1058" y2="410" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5"/>
+  <circle cx="824" cy="278" r="4.5" fill="#ffffff" filter="url(#soft)"/>
+</svg>
