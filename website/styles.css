@@ -230,10 +230,19 @@ pre {
 
 .hero-copy {
   margin: 1.25rem 0 0;
-  max-width: 56ch;
+  max-width: 58ch;
   font-size: 1.06rem;
   color: var(--ink-soft);
-  line-height: 1.65;
+  line-height: 1.68;
+  text-wrap: balance;
+}
+
+.hero-agents {
+  margin: 1.05rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+  letter-spacing: 0.01em;
   text-wrap: balance;
 }
 
