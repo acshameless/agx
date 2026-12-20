@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>agx</title>
-  <meta name="description" content="agx is the local-first TUI, MCP memory server, and cross-agent context engine for mainstream AI coding agents.">
+  <meta name="description" content="One local memory and handoff desk for every AI coding agent. Read-only on native logs.">
   <meta property="og:title" content="agx">
-  <meta property="og:description" content="One local memory and handoff desk for every coding agent.">
+  <meta property="og:description" content="One local memory and handoff desk for every AI coding agent.">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23F6F4EF' stroke='%2325685B' stroke-width='1.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%2317221E' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23090B10' stroke='%2338BDF8' stroke-width='1.5'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23F3F5F8' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -21,10 +21,11 @@
         <span class="brand-mark">agx</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
+        <a href="#prism" data-i18n="navPrism">原理</a>
         <a href="#quickstart" data-i18n="navQuickstart">三步上手</a>
-        <a href="#workflow" data-i18n="navWorkflow">核心能力</a>
-        <a href="#storage" data-i18n="navStorage">同步与隐私</a>
-        <a href="#install" data-i18n="navInstall">下载安装</a>
+        <a href="#workflow" data-i18n="navWorkflow">高频命令</a>
+        <a href="#storage" data-i18n="navStorage">同步</a>
+        <a href="#install" data-i18n="navInstall">下载</a>
       </nav>
       <div class="header-actions">
         <div class="segmented" role="group" aria-label="Language switch">
@@ -39,14 +40,15 @@
   <main id="top">
     <section class="hero" id="heroStage">
       <div class="hero-media" aria-hidden="true">
-        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-jade.jpg" alt="" width="1344" height="756" decoding="async" fetchpriority="high">
+        <img class="hero-backdrop" id="heroBackdrop" src="./assets/hero-backdrop.jpg" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
         <div class="hero-vignette"></div>
       </div>
       <div class="container hero-inner">
-        <h1 class="hero-title" data-i18n="heroTitle">所有 AI 编程 Agent 的共享记忆与交接台</h1>
-        <p class="hero-copy" data-i18n="heroCopy">不接管 Agent，不改动原生日志。在终端秒查全部历史与逐轮摘要，一键跨工具交接，并通过 MCP 让任意 Agent 自主回忆。</p>
+        <h1 class="hero-title" data-i18n="heroTitle">所有 AI Agent，共享一份记忆</h1>
+        <p class="hero-copy" data-i18n="heroCopy">不改动原生日志。终端秒查逐轮摘要，一键跨工具交接，MCP 自主回忆。</p>
         <div class="hero-cta">
-          <a class="btn-primary" href="#quickstart" data-i18n="heroCta">30 秒上手</a>
+          <a class="btn-primary" href="#quickstart" data-i18n="heroCta">三步上手</a>
+          <a class="btn-ghost" href="#install" data-i18n="heroInstall">下载二进制</a>
         </div>
 
         <div class="workbench" id="workbench" tabindex="0" aria-label="Interactive agx TUI preview">
@@ -54,12 +56,12 @@
           <div class="wb-chrome">
             <div class="wb-title-cluster">
               <span class="wb-brand">agx</span>
-              <span class="wb-sub">local context &amp; memory</span>
+              <span class="wb-sub">context &amp; memory</span>
             </div>
             <div class="wb-tabs" role="tablist" aria-label="TUI views">
               <button type="button" role="tab" class="wb-tab is-active" aria-selected="true" data-view="context">Context</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="handoff">Handoff</button>
-              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="mcp">MCP Memory</button>
+              <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="mcp">MCP</button>
               <button type="button" role="tab" class="wb-tab" aria-selected="false" data-view="pr">Share &amp; PR</button>
             </div>
             <div class="wb-meta">mac-studio · all agents · sync:s3</div>
@@ -69,8 +71,34 @@
 
           <div class="wb-footer">
             <span class="wb-crumb" id="wbCrumb">&lt;context&gt;</span>
-            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击左侧任意会话，右侧实时展示逐轮摘要列表与 Decisions / Lessons</span>
+            <span class="wb-hint" id="wbHint" data-i18n="wbHint">点击会话切换右侧逐轮摘要，或切换标签预览 Handoff 与 MCP</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="prism-band" id="prism">
+      <div class="container">
+        <div class="prism-stage">
+          <div class="prism-frame">
+            <img class="prism-img" id="prismImg" src="./assets/context-prism.jpg" alt="Multiple optical agent streams converging through a glass prism into one unified beam" width="1280" height="720" loading="lazy" decoding="async">
+            <div class="prism-fade" aria-hidden="true"></div>
+          </div>
+          <div class="prism-caption">
+            <h2 data-i18n="prismHeading">多工具并行，上下文不再散落</h2>
+            <p class="section-desc" data-i18n="prismDesc">只读接入主流编程 Agent。无论换工具还是换设备，推理脉络始终找得到、接得上。</p>
+          </div>
+        </div>
+
+        <div class="dual-entry">
+          <article class="entry-col">
+            <h3 data-i18n="entryHumanTitle">人用终端工作台</h3>
+            <p data-i18n="entryHumanBody">运行 agx 按项目看逐轮摘要，按 H 生成环境检查交接包。</p>
+          </article>
+          <article class="entry-col">
+            <h3 data-i18n="entryAgentTitle">Agent 调 MCP 回忆</h3>
+            <p data-i18n="entryAgentBody">直接向任意 Agent 提问，自动按轮次召回历史决策。</p>
+          </article>
         </div>
       </div>
     </section>
@@ -79,93 +107,65 @@
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="qsHeading">三步上手，平时零打扰</h2>
-          <p class="section-desc" data-i18n="qsDesc">单一 Rust 静态二进制，无需数据库或常驻服务。安装后三行命令即可把整机 Agent 接入共享记忆。</p>
+          <p class="section-desc" data-i18n="qsDesc">单一 Rust 二进制，无需数据库与常驻进程。</p>
         </div>
 
         <ol class="steps-grid">
           <li class="step-card">
             <div class="step-head">
-              <span class="step-num">1</span>
-              <h3 data-i18n="qs1Title">一键接入本机全部 Agent</h3>
+              <span class="step-num">01</span>
+              <h3 data-i18n="qs1Title">一键接入本机 Agent</h3>
             </div>
-            <p class="step-body" data-i18n="qs1Body">自动检测 Claude Code、Codex、OpenCode、Reasonix、Hermes、Antigravity、Cline、Kiro、Gemini、Cursor、Windsurf，备份原配置后无损注册 MCP 与钩子。</p>
             <div class="step-cmd">
               <code>agx init</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx init" data-i18n="copyBtn">复制</button>
             </div>
+            <p class="step-body" data-i18n="qs1Body">自动发现主流 Agent，备份原配置并注册 MCP 与钩子。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
-              <span class="step-num">2</span>
-              <h3 data-i18n="qs2Title">配置高速模型解锁王牌蒸馏</h3>
+              <span class="step-num">02</span>
+              <h3 data-i18n="qs2Title">配置高速模型蒸馏</h3>
             </div>
-            <p class="step-body" data-i18n="qs2Body">推荐接入低价云端模型（如 deepseek-flash）或本地 Ollama，每次对话自动提取逐轮摘要列表、Decisions 与 Lessons；断网自动回退离线引擎。</p>
             <div class="step-cmd">
               <code>agx config --distiller-preset deepseek</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx config --distiller-preset deepseek" data-i18n="copyBtn">复制</button>
             </div>
+            <p class="step-body" data-i18n="qs2Body">接云端或本地 Ollama，自动生成逐轮摘要，断网回退离线引擎。</p>
           </li>
           <li class="step-card">
             <div class="step-head">
-              <span class="step-num">3</span>
-              <h3 data-i18n="qs3Title">双入口随时检索、交接与回忆</h3>
+              <span class="step-num">03</span>
+              <h3 data-i18n="qs3Title">随时检索与交接</h3>
             </div>
-            <p class="step-body" data-i18n="qs3Body">运行 agx 打开终端工作台秒查跨工具历史并一键 Handoff，或直接在任意 Agent 里提问，由它调用 agx mcp 精准召回历史轮次。</p>
             <div class="step-cmd">
               <code>agx</code>
               <button type="button" class="copy-inline step-copy" data-cmd="agx" data-i18n="copyBtn">复制</button>
             </div>
+            <p class="step-body" data-i18n="qs3Body">打开 TUI 秒查全机历史，或在任意 Agent 里直接提问回忆。</p>
           </li>
         </ol>
       </div>
     </section>
 
-    <section class="prism-band" id="prism">
-      <div class="container">
-        <div class="prism-stage">
-          <div class="prism-frame">
-            <img class="prism-img" id="prismImg" src="./assets/jade-prism.jpg" alt="Sculpted translucent celadon jade prism refracting soft light streams into one unified beam" width="1344" height="756" loading="lazy" decoding="async">
-            <div class="prism-fade" aria-hidden="true"></div>
-          </div>
-          <div class="prism-caption">
-            <h2 data-i18n="prismHeading">全主流 Agent，同一套本地上下文记忆</h2>
-            <p class="section-desc" data-i18n="prismDesc">持续覆盖所有主流编程 Agent。原生目录严格只读，无论你在哪个工具或哪台电脑开工，推理脉络始终找得到、接得上、带得走。</p>
-          </div>
-        </div>
-
-        <div class="dual-entry">
-          <article class="entry-col">
-            <h3 data-i18n="entryHumanTitle">人主动操作：高密度终端工作台</h3>
-            <p data-i18n="entryHumanBody">不用翻十几个目录猜标题。打开 agx 即按工作区汇总全部历史，右侧直接浏览逐轮对话摘要列表与关键决策，按 H 生成带环境差异检查的 Handoff 包切给下一个 Agent。</p>
-          </article>
-          <article class="entry-col">
-            <h3 data-i18n="entryAgentTitle">Agent 自主调用：本地 MCP 记忆服务</h3>
-            <p data-i18n="entryAgentBody">平时无需手动打开 agx。任务结束钩子自动蒸馏沉淀；你在 Codex、OpenCode 或 Claude Code 里直接询问昨天的接口方案，Agent 自动通过 MCP 按轮次精准取回上下文。</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-elevated" id="workflow">
+    <section class="section" id="workflow">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="wfHeading">核心工作流，一行命令直达</h2>
-          <p class="section-desc" data-i18n="wfDesc">个人多机无感接力，也支持按轮次脱敏分享给朋友或附带到代码评审。</p>
+          <h2 data-i18n="wfHeading">四个高频命令</h2>
         </div>
 
         <div class="wf-controls">
           <div class="segmented segmented-wide" role="tablist" aria-label="Capability switcher">
-            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">MCP 跨工具回忆</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">逐轮摘要与蒸馏</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="handoff" data-i18n="capHandoff">跨 Agent 交接</button>
-            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="share" data-i18n="capShare">脱敏分享与 PR 附件</button>
+            <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cap="mcp" data-i18n="capMcp">MCP 回忆</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="distill" data-i18n="capDistill">逐轮摘要</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="handoff" data-i18n="capHandoff">跨工具交接</button>
+            <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cap="share" data-i18n="capShare">脱敏分享</button>
           </div>
         </div>
 
         <div class="wf-stage" id="wfStage">
           <div class="wf-narrative">
             <h3 id="wfTitle"></h3>
-            <p id="wfBody"></p>
             <ul class="wf-points" id="wfPoints"></ul>
           </div>
           <div class="code-surface">
@@ -179,68 +179,53 @@
       </div>
     </section>
 
-    <section class="section" id="storage">
+    <section class="section section-elevated" id="storage">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="stHeading">个人多机同步与隐私防线</h2>
-          <p class="section-desc" data-i18n="stDesc">数据完全留在你自己的存储中。默认仅本机可见，显式共享前自动完成密钥脱敏、按轮次裁剪与 XChaCha20-Poly1305 客户端加密。</p>
+          <h2 data-i18n="stHeading">你的数据，留在你的存储</h2>
+          <p class="section-desc" data-i18n="stDesc">默认仅本机可见；跨机同步前自动脱敏与端到端加密。</p>
         </div>
 
-        <div class="table-surface">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th data-i18n="thBackend">同步后端</th>
-                <th data-i18n="thTargets">支持媒介</th>
-                <th data-i18n="thIsolation">隔离方式</th>
-                <th data-i18n="thSetup">配置命令</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="cell-strong">Local Folder</td>
-                <td data-i18n="stLocalTarget">iCloud Drive、Dropbox、OneDrive、Syncthing、NAS</td>
-                <td data-i18n="stLocalIso">按 hosts/&lt;host_id&gt;/ 分目录原子写入，零冲突</td>
-                <td><code>agx config --local-dir ~/Syncthing/agx</code></td>
-              </tr>
-              <tr>
-                <td class="cell-strong">S3 / R2</td>
-                <td data-i18n="stS3Target">AWS S3、Cloudflare R2、MinIO、Backblaze B2、OSS</td>
-                <td data-i18n="stS3Iso">内置纯 Rust SigV4 客户端与离线本地缓存</td>
-                <td><code>agx config --s3-bucket agx --s3-region auto</code></td>
-              </tr>
-              <tr>
-                <td class="cell-strong">Git Repo</td>
-                <td data-i18n="stGitTarget">GitHub、GitLab、Gitea 任意私有仓库</td>
-                <td data-i18n="stGitIso">白名单隔离与每主机永久分支 host/&lt;id&gt;</td>
-                <td><code>agx config --repo git@github.com:you/agx-sync.git</code></td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="backend-grid">
+          <div class="backend-card">
+            <h3>Local / NAS</h3>
+            <p class="backend-sub" data-i18n="stLocalTarget">iCloud · Syncthing · Dropbox · NAS</p>
+            <code class="backend-cmd">agx config --local-dir ~/Sync/agx</code>
+          </div>
+          <div class="backend-card">
+            <h3>S3 / R2</h3>
+            <p class="backend-sub" data-i18n="stS3Target">AWS S3 · Cloudflare R2 · MinIO · B2</p>
+            <code class="backend-cmd">agx config --s3-bucket agx --s3-region auto</code>
+          </div>
+          <div class="backend-card">
+            <h3>Git Repo</h3>
+            <p class="backend-sub" data-i18n="stGitTarget">GitHub · GitLab · Gitea 私有仓库</p>
+            <code class="backend-cmd">agx config --repo git@github.com:you/agx.git</code>
+          </div>
         </div>
 
         <div class="privacy-strip">
           <div class="privacy-item">
-            <h3 data-i18n="p1Title">原生目录严格只读</h3>
-            <p data-i18n="p1Body">绝不改写任何 Agent 原生日志与 SQLite 库，所有索引、摘要、分支与同步缓存均隔离在 ~/.agx/。</p>
+            <h3 data-i18n="p1Title">原生目录只读</h3>
+            <p data-i18n="p1Body">绝不改写原日志，索引隔离在 ~/.agx/。</p>
           </div>
           <div class="privacy-item">
-            <h3 data-i18n="p2Title">全链路密钥自动脱敏</h3>
-            <p data-i18n="p2Body">同步正文、meta.json、PR 附件、SKILL.md 与出站模型请求统一擦除 API Key、PAT、JWT、AWS 凭据与数据库密码。</p>
+            <h3 data-i18n="p2Title">全链路自动脱敏</h3>
+            <p data-i18n="p2Body">出站前统一擦除 API Key、JWT 与密码。</p>
           </div>
           <div class="privacy-item">
             <h3 data-i18n="p3Title">客户端零知识加密</h3>
-            <p data-i18n="p3Body">支持 XChaCha20-Poly1305 与 Argon2id 客户端加密（含 AAD 域分离校验）及 --turns 按轮裁剪，云端只存密文。</p>
+            <p data-i18n="p3Body">XChaCha20-Poly1305 加密 + 按轮次裁剪。</p>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section section-elevated" id="install">
+    <section class="section" id="install">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="inHeading">下载单一静态二进制</h2>
-          <p class="section-desc" data-i18n="inDesc">支持 macOS、Linux 与 Windows，零外部运行时依赖。也支持在 ~/.agx/adapters/ 放置 TOML 配置扩展任意新 Agent。</p>
+          <h2 data-i18n="inHeading">单一二进制，开箱即用</h2>
+          <p class="section-desc" data-i18n="inDesc">支持 macOS、Linux 与 Windows，也可放 TOML 扩展任意 Agent。</p>
         </div>
 
         <div class="code-surface install-surface">
@@ -257,7 +242,7 @@
         </div>
 
         <div class="install-cta-row">
-          <a class="btn-primary" href="https://github.com/acshameless/agx/releases" target="_blank" rel="noopener" data-i18n="releasesBtn">查看全部版本 (GitHub Releases)</a>
+          <a class="btn-primary" href="https://github.com/acshameless/agx/releases" target="_blank" rel="noopener" data-i18n="releasesBtn">GitHub Releases</a>
         </div>
       </div>
     </section>
@@ -267,7 +252,7 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <span class="brand-mark">agx</span>
-        <span data-i18n="footerTag">MIT License · Local-first context &amp; memory engine for AI coding agents</span>
+        <span data-i18n="footerTag">MIT License · Local-first context engine</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/acshameless/agx" target="_blank" rel="noopener">GitHub</a>
