@@ -16,7 +16,7 @@
   - **高质感 TUI（`agx`）**：`Context` / `Branches` / `Workspaces` 三视图切换、宽屏右侧实时展示**逐轮对话摘要列表（Turn-by-Turn Summary List）**与 **Decisions / Lessons**、`Ctrl+K` 模糊命令面板、`Ctrl+F` 混合检索浮层与 `H` 跨 Agent 交接预览。
   - **本地 MCP Server（`agx mcp`）**：通过标准 JSON-RPC 2.0 stdio 暴露 `search_sessions`、`get_handoff`、`read_transcript_range`（默认脱敏）与 `list_branches`，让任意 Agent 自主跨工具精准回忆历史上下文。
 - **模型驱动的王牌自动蒸馏 + 逐轮摘要列表**：
-  - 开箱即用纯离线兜底；默认推荐通过 `agx config --distiller-preset deepseek`（使用 `deepseek-flash`）或 `agx config --distiller-preset ollama`（本地 Ollama）配置高速模型，每次任务结束自动提取高质量**逐轮对话摘要列表**、`Decisions`、`Lessons`，并支持一键蒸馏可复用的 `SKILL.md` / `RUNBOOK.md`。
+  - 开箱即用纯离线兜底；默认推荐通过 `agx config --distiller-preset deepseek`（使用 `deepseek-chat`）或 `agx config --distiller-preset ollama`（本地 Ollama）配置高速模型，每次任务结束自动提取高质量**逐轮对话摘要列表**、`Decisions`、`Lessons`，并支持一键蒸馏可复用的 `SKILL.md` / `RUNBOOK.md`。
   - 所有出站 LLM / 向量请求均先强制脱敏，网络异常自动静默回退离线引擎。
 - **个人多机同步 × 朋友/团队轻分享**：
   - **三端自选存储**：本地/网盘/Syncthing 目录（`--local-dir`）、S3 / Cloudflare R2 / MinIO / OSS / COS（纯 Rust SigV4，`--s3-bucket`）、Git 私有仓（每主机永久分支，`--repo`）。
@@ -28,14 +28,14 @@
 ## 快速开始
 
 ```bash
-# 从源码编译（Rust 1.80+）
-cargo build --release
+# 从源码编译并安装到 PATH（Rust 1.80+）
+cargo install --path .
 
-# 1. 自动检测本机已装 Agent，一键无损接入 MCP 与生命周期钩子
+# 1. 自动检测本机已装 Agent，一键无损接入 MCP 与生命周期钩子（写前生成 .agx.bak 备份）
 agx init
 
 # 2. 推荐：一键配置高速模型，解锁逐轮摘要列表与高质量自动蒸馏
-agx config --distiller-preset deepseek   # 使用 $DEEPSEEK_API_KEY + deepseek-flash
+agx config --distiller-preset deepseek   # 使用 $DEEPSEEK_API_KEY + deepseek-chat
 # 或本地 Ollama：agx config --distiller-preset ollama
 
 # 3. 启动交互式 TUI，跨所有 Agent 统一浏览、检索与交接

@@ -245,11 +245,12 @@ fn v005_sync_preserves_remote_distill_and_skips_unchanged_e2ee() {
         let enc_file = sync_dir.join("hosts/host-a/sessions/claude-code__cc-e2ee-1/messages.agxenc");
         let first_cipher = fs::read_to_string(&enc_file).unwrap();
 
-        // Second push with unchanged mtime skips re-encryption (identical ciphertext!)
+        // Second push produces fresh ciphertext (new random nonce + incremented revision) so
+        // turn-range narrowing, passphrase rotation, and metadata edits are never silently skipped.
         let rep2 = sync_push(&cfg, &[s.clone()], false).unwrap();
         assert_eq!(rep2.pushed_count, 1);
         let second_cipher = fs::read_to_string(&enc_file).unwrap();
-        assert_eq!(first_cipher, second_cipher, "unchanged E2EE session must not re-encrypt");
+        assert_ne!(first_cipher, second_cipher, "E2EE push should emit a fresh nonce/ciphertext");
 
         // E2EE remote load must NOT leak decrypted distill fields to plaintext summaries.json
         let remote_e2ee = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());

@@ -269,8 +269,32 @@ impl AgxConfig {
         if !safe.s3_secret_access_key.is_empty() {
             safe.s3_secret_access_key = "[REDACTED]".into();
         }
+        if !safe.s3_access_key_id.is_empty() {
+            safe.s3_access_key_id = "[REDACTED]".into();
+        }
+        if !safe.repo.is_empty() {
+            safe.repo = redact_url_userinfo(&safe.repo);
+        }
         safe
     }
+}
+
+/// Redact embedded credentials (`scheme://user:pass@host` or `scheme://token@host`) from a URL.
+pub fn redact_url_userinfo(url: &str) -> String {
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let rest = &url[scheme_end + 3..];
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let Some(at_pos) = authority.rfind('@') else {
+        return url.to_string();
+    };
+    format!(
+        "{}://[REDACTED]@{}",
+        &url[..scheme_end],
+        &rest[at_pos + 1..]
+    )
 }
 
 pub fn expand_tilde(raw: &str) -> PathBuf {
@@ -348,12 +372,30 @@ pub fn sanitize_host_id(raw: &str) -> String {
     }
 }
 
-pub fn load_config() -> AgxConfig {
+pub fn load_config_checked() -> Result<AgxConfig> {
     let path = config_path();
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    match fs::read_to_string(&path) {
+        Ok(raw) => {
+            if raw.trim().is_empty() {
+                return Ok(AgxConfig::default());
+            }
+            serde_json::from_str(&raw).map_err(|e| {
+                anyhow::anyhow!(
+                    "Refusing to overwrite corrupted config {}: {e}",
+                    path.display()
+                )
+            })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AgxConfig::default()),
+        Err(e) => Err(anyhow::anyhow!(
+            "Failed to read config {}: {e}",
+            path.display()
+        )),
+    }
+}
+
+pub fn load_config() -> AgxConfig {
+    load_config_checked().unwrap_or_default()
 }
 
 pub fn save_config(cfg: &AgxConfig) -> Result<()> {

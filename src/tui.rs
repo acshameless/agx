@@ -1211,11 +1211,28 @@ impl TuiApp {
             KeyCode::Char('c') => {
                 if let Some(s) = self.selected_session() {
                     if let Some(adapter) = find_adapter(&s.agent) {
-                        let cmd = adapter.resume_command(&s.id, &s.cwd).join(" ");
+                        let shell_quote = |arg: &str| -> String {
+                            if !arg.is_empty()
+                                && arg.bytes().all(|b| {
+                                    b.is_ascii_alphanumeric()
+                                        || matches!(b, b'/' | b'.' | b'_' | b'-' | b':' | b'=')
+                                })
+                            {
+                                arg.to_string()
+                            } else {
+                                format!("'{}'", arg.replace('\'', "'\\''"))
+                            }
+                        };
+                        let cmd = adapter
+                            .resume_command(&s.id, &s.cwd)
+                            .iter()
+                            .map(|a| shell_quote(a))
+                            .collect::<Vec<_>>()
+                            .join(" ");
                         let full = if s.cwd.is_empty() {
                             cmd.clone()
                         } else {
-                            format!("cd {:?} && {cmd}", s.cwd)
+                            format!("cd {} && {cmd}", shell_quote(&s.cwd))
                         };
                         match copy_to_clipboard(&full) {
                             Ok(how) => self.set_status(format!("{how}: {cmd}"), false),

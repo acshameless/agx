@@ -296,7 +296,8 @@ fn write_fork_handoff_pack(
     let handoff_md_path = out_dir.join("handoff.md");
     let latest_md_path = handoffs_dir().join("latest.md");
 
-    let transcript_md = render_indexed_transcript(&sess, msgs);
+    let mut redact_stats = crate::redact::RedactionStats::default();
+    let transcript_md = crate::redact::redact_text(&render_indexed_transcript(&sess, msgs), &mut redact_stats);
     atomic_write_text(&transcript_md_path, &transcript_md)?;
 
     let mut md = String::new();
@@ -400,8 +401,9 @@ fn write_fork_handoff_pack(
         transcript_md_path.display()
     ));
 
-    atomic_write_text(&handoff_md_path, &md)?;
-    atomic_write_text(&latest_md_path, &md)?;
+    let safe_md = crate::redact::redact_text(&md, &mut redact_stats);
+    atomic_write_text(&handoff_md_path, &safe_md)?;
+    atomic_write_text(&latest_md_path, &safe_md)?;
 
     let pointer_prompt = format!(
         "Please read `{}` to continue the forked {} branch `{}` (from {} turn {}).\n\

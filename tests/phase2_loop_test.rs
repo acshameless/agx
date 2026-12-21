@@ -151,17 +151,22 @@ fn test_pr_attachment_redaction_and_fork_child_lineage_link() {
     })
     .unwrap();
 
-    // 1. PR attachment with turn range 2..3 redacts secret and excludes turn 1 & turn 4
+    // 1a. Full PR attachment (unsliced) includes cached decisions
     let sessions = discover_all_sessions("host-a", false, false);
     let root = sessions.iter().find(|s| s.id == "cc-root").unwrap().clone();
+    let pr_full = generate_pr_attachment(&root, None).unwrap();
+    assert!(pr_full.markdown.contains("### Key Decisions"));
+    assert!(pr_full.markdown.contains("Use single-flight mutex with 30s skew"));
+
+    // 1b. Sliced PR attachment (turns 2..3) redacts secret, excludes turn 1 & turn 4,
+    // and does NOT leak full-session cached decisions from outside the slice.
     let pr = generate_pr_attachment(&root, Some("2..3")).unwrap();
     assert_eq!(pr.included_turns, 2);
     assert_eq!(pr.total_turns, 4);
     assert!(pr.redacted_secrets >= 1);
     assert!(!pr.markdown.contains("ghp_1234567890"));
     assert!(pr.markdown.contains("[REDACTED:GITHUB_TOKEN:"));
-    assert!(pr.markdown.contains("### Key Decisions"));
-    assert!(pr.markdown.contains("Use single-flight mutex with 30s skew"));
+    assert!(!pr.markdown.contains("Use single-flight mutex with 30s skew"));
     assert!(!pr.markdown.contains("Turn 1 chitchat"));
 
     // 2. Fork at turn 2 -> link cx-child -> verify Lineage persists and discovers cleanly

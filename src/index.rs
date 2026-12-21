@@ -195,7 +195,7 @@ impl SearchIndex {
         let embed_cfg = load_config().embedding;
         let desired_embed_key = desired_embedding_key(&embed_cfg);
         let mut existing: HashMap<String, (String, String)> = HashMap::new();
-        if !force {
+        {
             let mut stmt = self.conn.prepare(
                 "SELECT m.session_key, m.content_hash, COALESCE(v.embed_key, '') \
                  FROM sessions_meta m LEFT JOIN session_vectors v ON v.session_key = m.session_key",
@@ -651,6 +651,7 @@ fn embed_via_http(cfg: &EmbeddingConfig, mode: &str, text: &str) -> Result<Vec<f
 
     let timeout = Duration::from_secs(cfg.timeout_secs.max(1));
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(timeout)
         .timeout_read(timeout)
         .timeout_write(timeout)

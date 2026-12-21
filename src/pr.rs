@@ -64,11 +64,11 @@ pub fn generate_pr_attachment(
         });
     let summary = redact_text(raw_summary, &mut stats);
 
-    let decisions_raw: Vec<String> = cached_full
+    let decisions_raw: Vec<String> = cached
         .map(|c| c.decisions.clone())
         .filter(|v| !v.is_empty())
         .unwrap_or(offline.decisions);
-    let lessons_raw: Vec<String> = cached_full
+    let lessons_raw: Vec<String> = cached
         .map(|c| c.lessons.clone())
         .filter(|v| !v.is_empty())
         .unwrap_or(offline.lessons);

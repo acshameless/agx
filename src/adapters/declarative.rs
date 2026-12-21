@@ -122,6 +122,15 @@ pub fn load_custom_adapters_from(dir: &Path) -> Vec<Box<dyn AgentAdapter>> {
     out
 }
 
+fn is_valid_adapter_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 fn load_adapter_file(path: &Path) -> Result<Box<dyn AgentAdapter>> {
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
@@ -130,8 +139,11 @@ fn load_adapter_file(path: &Path) -> Result<Box<dyn AgentAdapter>> {
     match spec {
         CustomAdapterSpec::Declarative(mut dec) => {
             dec.id = dec.id.trim().to_string();
-            if dec.id.is_empty() {
-                return Err(anyhow!("declarative adapter missing non-empty `id`"));
+            if !is_valid_adapter_id(&dec.id) {
+                return Err(anyhow!(
+                    "declarative adapter has invalid `id` `{}` (allowed: [A-Za-z0-9._-]+)",
+                    dec.id
+                ));
             }
             let fmt = dec.format.trim().to_ascii_lowercase();
             if !matches!(
@@ -164,8 +176,11 @@ fn load_adapter_file(path: &Path) -> Result<Box<dyn AgentAdapter>> {
         }
         CustomAdapterSpec::Plugin(mut plug) => {
             plug.id = plug.id.trim().to_string();
-            if plug.id.is_empty() {
-                return Err(anyhow!("plugin adapter missing non-empty `id`"));
+            if !is_valid_adapter_id(&plug.id) {
+                return Err(anyhow!(
+                    "plugin adapter has invalid `id` `{}` (allowed: [A-Za-z0-9._-]+)",
+                    plug.id
+                ));
             }
             if plug.command.is_empty() || plug.command[0].trim().is_empty() {
                 return Err(anyhow!("plugin adapter `{}` has empty `command`", plug.id));

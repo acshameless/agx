@@ -4,6 +4,7 @@ use crate::crypto::{
     decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json, resolve_passphrase,
     session_messages_aad, session_meta_aad, EncryptedEnvelope,
 };
+use crate::distill::distill_session_offline;
 use crate::env_diff::collect_env_fingerprint;
 use crate::model::{
     CanonicalMessage, CanonicalMessagesEnvelope, EnvFingerprint, Lineage, NormalizedMessage,
@@ -11,14 +12,94 @@ use crate::model::{
 };
 use crate::redact::{redact_text, sanitize_session_content, RedactionStats};
 use crate::s3::S3Client;
-use crate::store::{load_store, store_key, update_store, SummaryStore};
+use crate::store::{load_store, load_store_checked, store_key, update_store, SummaryStore};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    let digest = h.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn seen_e2ee_revisions() -> &'static Mutex<BTreeMap<String, u64>> {
+    static SEEN: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
+    SEEN.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn check_and_record_e2ee_revision(key: &str, rev: u64, store: &SummaryStore) -> bool {
+    if rev == 0 {
+        return true;
+    }
+    let store_seen = store.get(key).map(|c| c.sync_revision).unwrap_or(0);
+    let mut map = seen_e2ee_revisions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mem_seen = *map.get(key).unwrap_or(&0);
+    let high_water = store_seen.max(mem_seen);
+    if rev < high_water {
+        return false;
+    }
+    map.insert(key.to_string(), rev);
+    true
+}
+
+fn redact_env_fingerprint(fp: &mut EnvFingerprint, stats: &mut RedactionStats) {
+    fp.cwd_display = redact_text(&fp.cwd_display, stats);
+    fp.git.branch = redact_text(&fp.git.branch, stats);
+    fp.git.repo_anchor = redact_text(&fp.git.repo_anchor, stats);
+    fp.git.repo_rel_cwd = redact_text(&fp.git.repo_rel_cwd, stats);
+    fp.git.dirty_files = fp
+        .git
+        .dirty_files
+        .iter()
+        .map(|f| redact_text(f, stats))
+        .collect();
+    fp.mcp_servers = fp
+        .mcp_servers
+        .iter()
+        .map(|(k, v)| {
+            let mut safe_v = v.clone();
+            safe_v.command = redact_text(&safe_v.command, stats);
+            safe_v.env_keys = safe_v
+                .env_keys
+                .iter()
+                .map(|ek| redact_text(ek, stats))
+                .collect();
+            (redact_text(k, stats), safe_v)
+        })
+        .collect();
+}
+
+fn redact_lineage(lin: &mut Lineage, stats: &mut RedactionStats) {
+    lin.root_session_id = redact_text(&lin.root_session_id, stats);
+    lin.origin_host = redact_text(&lin.origin_host, stats);
+    lin.origin_agent = redact_text(&lin.origin_agent, stats);
+    lin.branch = redact_text(&lin.branch, stats);
+    lin.parent = lin.parent.as_ref().map(|v| redact_text(v, stats));
+}
+
+fn is_safe_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug != "."
+        && slug != ".."
+        && !slug.contains('/')
+        && !slug.contains('\\')
+        && !slug.contains('\0')
+}
 
 fn default_shared_schema_version() -> u32 {
     1
@@ -102,6 +183,10 @@ pub struct EncryptedMetaPayload {
     pub turn_summaries: Vec<String>,
     #[serde(default)]
     pub turn_range: Option<[usize; 2]>,
+    #[serde(default)]
+    pub payload_sha256: String,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -397,11 +482,27 @@ fn ensure_sync_repo(cfg: &AgxConfig) -> Result<PathBuf> {
             .output();
         match clone_out {
             Ok(out) if out.status.success() => {}
-            _ => {
-                fs::create_dir_all(&repo_dir)?;
-                run_git(&repo_dir, &["init", "-b", default_branch])?;
-                let _ = run_git(&repo_dir, &["remote", "remove", "origin"]);
-                run_git(&repo_dir, &["remote", "add", "--", "origin", repo_url])?;
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let lower = stderr.to_ascii_lowercase();
+                let is_empty_or_uninit = lower.contains("empty repository")
+                    || lower.contains("not found")
+                    || lower.contains("does not appear to be a git repository")
+                    || lower.contains("repository not found");
+                if is_empty_or_uninit {
+                    fs::create_dir_all(&repo_dir)?;
+                    run_git(&repo_dir, &["init", "-b", default_branch])?;
+                    let _ = run_git(&repo_dir, &["remote", "remove", "origin"]);
+                    run_git(&repo_dir, &["remote", "add", "--", "origin", repo_url])?;
+                } else {
+                    return Err(anyhow!(
+                        "git clone failed for sync repo (refusing to silently create empty local repo): {}",
+                        stderr.trim()
+                    ));
+                }
+            }
+            Err(e) => {
+                return Err(anyhow!("Failed to execute git clone: {e}"));
             }
         }
     } else {
@@ -491,7 +592,8 @@ fn ensure_host_branch(repo_dir: &Path, cfg: &AgxConfig) -> Result<String> {
 /// NEVER mutates native agent files.
 struct StagedResult {
     allowed_slugs: BTreeSet<String>,
-    pushed_keys: Vec<(String, f64)>,
+    pushed_keys: Vec<(String, f64, u64)>,
+    failed_count: usize,
 }
 
 fn cleanup_stale_message_files(target_dir: &Path, keep_filename: &str) {
@@ -520,7 +622,8 @@ fn stage_shared_sessions(
 ) -> Result<StagedResult> {
     let mut allowed_slugs = BTreeSet::new();
     let mut pushed_keys = Vec::new();
-    let store = load_store();
+    let mut failed_count = 0usize;
+    let store = load_store_checked()?;
 
     let shared_sessions: Vec<&Session> = sessions
         .iter()
@@ -554,12 +657,30 @@ fn stage_shared_sessions(
         let (raw_bytes, is_jsonl, plain_msg_filename, parsed_msgs_opt) =
             if turn_range.is_some() || !is_json_or_jsonl_path {
                 let all_msgs = parse_messages_for_session(s);
-                if all_msgs.is_empty() && s.messages_path.is_none() && turn_range.is_none() {
+                if all_msgs.is_empty() {
+                    failed_count += 1;
+                    report.blocked.push(format!(
+                        "{}:{} — transcript empty or unreadable (preserving existing remote copy)",
+                        s.agent, s.id
+                    ));
                     continue;
                 }
                 let (sliced, start_turn) = match turn_range {
                     Some([start, end]) => {
-                        (slice_messages_by_turn_range(&all_msgs, Some([start, end])), start)
+                        let sl = slice_messages_by_turn_range(&all_msgs, Some([start, end]));
+                        if sl.is_empty() {
+                            failed_count += 1;
+                            report.blocked.push(format!(
+                                "{}:{} — turn range {}..{} out of bounds (total {} turns)",
+                                s.agent,
+                                s.id,
+                                start,
+                                end,
+                                all_msgs.len()
+                            ));
+                            continue;
+                        }
+                        (sl, start)
                     }
                     None => (all_msgs.clone(), 1usize),
                 };
@@ -568,9 +689,15 @@ fn stage_shared_sessions(
                 (json_str, false, "messages.canonical.json", Some(sliced))
             } else {
                 let Some(msg_path) = s.messages_path.as_deref() else {
+                    failed_count += 1;
                     continue;
                 };
                 let Ok(raw_str) = fs::read_to_string(msg_path) else {
+                    failed_count += 1;
+                    report.blocked.push(format!(
+                        "{}:{} — failed to read transcript file (preserving existing remote copy)",
+                        s.agent, s.id
+                    ));
                     continue;
                 };
                 let is_jl = msg_path
@@ -589,54 +716,128 @@ fn stage_shared_sessions(
         // Step 2: Pre-Push secret redaction ALWAYS runs BEFORE encryption (payload + metadata)
         let (sanitized, mut stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
         if !stats.blocked.is_empty() {
+            failed_count += 1;
             report
                 .blocked
                 .push(format!("{}:{} — {}", s.agent, s.id, stats.blocked));
             continue;
         }
 
-        let raw_title_out = if cfg.redact_secrets {
-            redact_text(&s.raw_title, &mut stats)
+        // When sharing a trimmed turn range, derive metadata ONLY from sliced messages so
+        // out-of-range turns never leak through cached full-session summary/decisions/lessons/turns.
+        let is_sliced = turn_range.is_some();
+        let raw_title_src = if is_sliced {
+            parsed_msgs_opt
+                .as_deref()
+                .and_then(|m| {
+                    m.iter()
+                        .find(|msg| !msg.text.trim().is_empty())
+                })
+                .map(|msg| msg.text.lines().next().unwrap_or("").trim().chars().take(120).collect::<String>())
+                .unwrap_or_else(|| format!("{} (trimmed)", s.id))
         } else {
             s.raw_title.clone()
         };
-        let summary_raw = if !s.summary.is_empty() {
+        let sliced_distill = if is_sliced {
+            let mut sliced_sess = s.clone();
+            sliced_sess.raw_title = raw_title_src.clone();
+            sliced_sess.summary.clear();
+            sliced_sess.touched_files.clear();
+            parsed_msgs_opt
+                .as_deref()
+                .map(|m| distill_session_offline(&sliced_sess, m))
+        } else {
+            None
+        };
+        let summary_raw = if let Some(ref d) = sliced_distill {
+            if !d.summary.is_empty() {
+                d.summary.clone()
+            } else {
+                raw_title_src.clone()
+            }
+        } else if !s.summary.is_empty() {
             s.summary.clone()
         } else if let Some(c) = cached.filter(|c| !c.summary.is_empty()) {
             c.summary.clone()
         } else {
-            let msgs = parsed_msgs_opt.unwrap_or_else(|| parse_messages_for_session(s));
+            let msgs = parsed_msgs_opt
+                .clone()
+                .unwrap_or_else(|| parse_messages_for_session(s));
             heuristic_summary(s, &msgs)
         };
-        let summary_text = if cfg.redact_secrets {
-            redact_text(&summary_raw, &mut stats)
+        let decisions_raw: Vec<String> = if let Some(ref d) = sliced_distill {
+            d.decisions.clone()
         } else {
-            summary_raw
+            cached.map(|c| c.decisions.clone()).unwrap_or_default()
         };
-        let decisions: Vec<String> = cached
-            .map(|c| c.decisions.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| {
-                if cfg.redact_secrets {
-                    redact_text(&d, &mut stats)
-                } else {
-                    d
+        let lessons_raw: Vec<String> = if let Some(ref d) = sliced_distill {
+            d.lessons.clone()
+        } else {
+            cached.map(|c| c.lessons.clone()).unwrap_or_default()
+        };
+        let turn_summaries_raw: Vec<String> = if let Some(ref d) = sliced_distill {
+            d.turn_summaries.clone()
+        } else {
+            cached.map(|c| c.turn_summaries.clone()).unwrap_or_default()
+        };
+        let touched_files_raw: Vec<String> = if is_sliced {
+            Vec::new()
+        } else {
+            s.touched_files.clone()
+        };
+        let used_tools_raw: Vec<String> = if is_sliced {
+            let mut set = BTreeSet::new();
+            if let Some(ref ms) = parsed_msgs_opt {
+                for m in ms {
+                    for t in &m.tools {
+                        set.insert(t.clone());
+                    }
                 }
-            })
+            }
+            set.into_iter().collect()
+        } else {
+            s.used_tools.clone()
+        };
+
+        let redact_opt = |v: &str, st: &mut RedactionStats| -> String {
+            if cfg.redact_secrets {
+                redact_text(v, st)
+            } else {
+                v.to_string()
+            }
+        };
+
+        let raw_title_out = redact_opt(&raw_title_src, &mut stats);
+        let summary_text = redact_opt(&summary_raw, &mut stats);
+        let decisions: Vec<String> = decisions_raw
+            .iter()
+            .map(|d| redact_opt(d, &mut stats))
             .collect();
-        let lessons: Vec<String> = cached
-            .map(|c| c.lessons.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|l| {
-                if cfg.redact_secrets {
-                    redact_text(&l, &mut stats)
-                } else {
-                    l
-                }
-            })
+        let lessons: Vec<String> = lessons_raw
+            .iter()
+            .map(|l| redact_opt(l, &mut stats))
             .collect();
+        let turn_summaries: Vec<String> = turn_summaries_raw
+            .iter()
+            .map(|t| redact_opt(t, &mut stats))
+            .collect();
+        let tags_out: Vec<String> = s.tags.iter().map(|t| redact_opt(t, &mut stats)).collect();
+        let cwd_out = redact_opt(&s.cwd, &mut stats);
+        let model_out = redact_opt(&s.model, &mut stats);
+        let touched_files_out: Vec<String> = touched_files_raw
+            .iter()
+            .map(|f| redact_opt(f, &mut stats))
+            .collect();
+        let used_tools_out: Vec<String> = used_tools_raw
+            .iter()
+            .map(|t| redact_opt(t, &mut stats))
+            .collect();
+        let mut lineage_out = s.lineage.clone();
+        if cfg.redact_secrets {
+            if let Some(ref mut lin) = lineage_out {
+                redact_lineage(lin, &mut stats);
+            }
+        }
 
         report.redacted_total += stats.redacted;
         report.omitted_blobs += stats.omitted_blobs;
@@ -655,60 +856,38 @@ fn stage_shared_sessions(
             .env_fingerprint
             .clone()
             .unwrap_or_else(|| collect_env_fingerprint(host_id, &s.agent, &s.cwd));
-        let turn_summaries: Vec<String> = store
-            .get(&skey)
-            .map(|c| {
-                if cfg.redact_secrets {
-                    c.turn_summaries
-                        .iter()
-                        .map(|t| redact_text(t, &mut stats))
-                        .collect()
-                } else {
-                    c.turn_summaries.clone()
-                }
-            })
-            .unwrap_or_default();
-
-        // Skip re-encrypting & re-staging unchanged E2EE sessions to avoid Git/S3 churn
-        if let Some(cached_meta) = store.get(&skey) {
-            let enc_path = target_dir.join("messages.agxenc");
-            let meta_path = target_dir.join("meta.json");
-            if e2ee_passphrase.is_some()
-                && cached_meta.encrypted
-                && (cached_meta.synced_mtime - s.mtime).abs() < 0.001
-                && enc_path.is_file()
-                && meta_path.is_file()
-                && turn_range == cached_meta.shared_turn_range
-            {
-                report.pushed_count += 1;
-                pushed_keys.push((skey, s.mtime));
-                continue;
-            }
+        if cfg.redact_secrets {
+            redact_env_fingerprint(&mut fp, &mut stats);
         }
 
-        // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext
+        let next_rev = cached.map(|c| c.sync_revision).unwrap_or(0).saturating_add(1);
+
+        // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext using the SAME sanitized metadata DTO
         let meta = if let Some(passphrase) = e2ee_passphrase.as_deref() {
             let msg_aad = session_messages_aad(host_id, &s.agent, &s.id);
             let meta_aad = session_meta_aad(host_id, &s.agent, &s.id);
             let payload_env = encrypt_bytes(sanitized.as_bytes(), passphrase, &msg_aad)?;
             let enc_json = serde_json::to_string_pretty(&payload_env)? + "\n";
+            let payload_sha256 = sha256_hex(enc_json.as_bytes());
             atomic_write(&target_dir.join("messages.agxenc"), &enc_json)?;
             cleanup_stale_message_files(&target_dir, "messages.agxenc");
 
             let meta_payload = EncryptedMetaPayload {
                 raw_title: raw_title_out,
                 summary: summary_text,
-                tags: s.tags.clone(),
-                cwd: s.cwd.clone(),
-                model: s.model.clone(),
-                touched_files: s.touched_files.clone(),
-                used_tools: s.used_tools.clone(),
+                tags: tags_out,
+                cwd: cwd_out,
+                model: model_out,
+                touched_files: touched_files_out,
+                used_tools: used_tools_out,
                 env_fingerprint: Some(fp),
-                lineage: s.lineage.clone(),
+                lineage: lineage_out,
                 decisions,
                 lessons,
                 turn_summaries,
                 turn_range,
+                payload_sha256,
+                revision: next_rev,
             };
             let encrypted_meta = encrypt_json(&meta_payload, passphrase, &meta_aad)?;
 
@@ -738,17 +917,6 @@ fn stage_shared_sessions(
                 encrypted_meta: Some(encrypted_meta),
             }
         } else {
-            if cfg.redact_secrets {
-                fp.cwd_display = redact_text(&fp.cwd_display, &mut stats);
-                fp.git.branch = redact_text(&fp.git.branch, &mut stats);
-                fp.git.repo_anchor = redact_text(&fp.git.repo_anchor, &mut stats);
-                fp.git.dirty_files = fp
-                    .git
-                    .dirty_files
-                    .iter()
-                    .map(|f| redact_text(f, &mut stats))
-                    .collect();
-            }
             atomic_write(&target_dir.join(plain_msg_filename), &sanitized)?;
             cleanup_stale_message_files(&target_dir, plain_msg_filename);
 
@@ -759,28 +927,16 @@ fn stage_shared_sessions(
                 host: host_id.to_string(),
                 raw_title: raw_title_out,
                 summary: summary_text,
-                tags: if cfg.redact_secrets {
-                    s.tags.iter().map(|t| redact_text(t, &mut stats)).collect()
-                } else {
-                    s.tags.clone()
-                },
-                cwd: if cfg.redact_secrets {
-                    redact_text(&s.cwd, &mut stats)
-                } else {
-                    s.cwd.clone()
-                },
-                model: s.model.clone(),
+                tags: tags_out,
+                cwd: cwd_out,
+                model: model_out,
                 updated_at: s.updated_at.clone(),
                 mtime: s.mtime,
                 messages_file: plain_msg_filename.to_string(),
-                touched_files: if cfg.redact_secrets {
-                    s.touched_files.iter().map(|f| redact_text(f, &mut stats)).collect()
-                } else {
-                    s.touched_files.clone()
-                },
-                used_tools: s.used_tools.clone(),
+                touched_files: touched_files_out,
+                used_tools: used_tools_out,
                 env_fingerprint: Some(fp),
-                lineage: s.lineage.clone(),
+                lineage: lineage_out,
                 redaction: stats,
                 turn_range,
                 decisions,
@@ -797,21 +953,25 @@ fn stage_shared_sessions(
         )?;
 
         report.pushed_count += 1;
-        pushed_keys.push((skey, s.mtime));
+        pushed_keys.push((skey, s.mtime, next_rev));
     }
 
     Ok(StagedResult {
         allowed_slugs,
         pushed_keys,
+        failed_count,
     })
 }
 
-fn record_synced_mtimes(pushed_keys: Vec<(String, f64)>, encrypted: bool) {
+fn record_synced_mtimes(pushed_keys: Vec<(String, f64, u64)>, encrypted: bool) {
     let _ = update_store(|store| {
-        for (k, mtime) in pushed_keys {
+        for (k, mtime, rev) in pushed_keys {
             if let Some(entry) = store.get_mut(&k) {
                 entry.synced_mtime = mtime;
                 entry.encrypted = encrypted;
+                if rev > entry.sync_revision {
+                    entry.sync_revision = rev;
+                }
             }
         }
     });
@@ -1066,50 +1226,57 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
     let mut uploaded_keys: BTreeSet<String> = BTreeSet::new();
     for slug in &staged.allowed_slugs {
         let local_slug_dir = sessions_dir.join(slug);
-        if let Ok(entries) = fs::read_dir(&local_slug_dir) {
-            let mut files: Vec<(String, PathBuf)> = entries
-                .flatten()
-                .filter_map(|entry| {
-                    let p = entry.path();
-                    if !p.is_file() {
-                        return None;
-                    }
-                    let fname = entry.file_name().to_string_lossy().to_string();
-                    if fname != "meta.json" && !is_allowed_messages_file(&fname) {
-                        return None;
-                    }
-                    Some((fname, p))
-                })
-                .collect();
-            files.sort_by_key(|(fname, _)| if fname == "meta.json" { 1u8 } else { 0u8 });
-            for (fname, p) in files {
-                let rel_key = format!("hosts/{host_id}/sessions/{slug}/{fname}");
-                let full_key = client.full_key(&rel_key);
-                let ct = if fname.ends_with(".jsonl") {
-                    "application/x-ndjson"
-                } else {
-                    "application/json"
-                };
-                let data = fs::read(&p)?;
-                client.put_object(&full_key, &data, ct)?;
-                uploaded_keys.insert(full_key);
-            }
+        let entries = fs::read_dir(&local_slug_dir).with_context(|| {
+            format!("Failed to read staged session directory {}", local_slug_dir.display())
+        })?;
+        let mut files: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let p = entry.path();
+                if !p.is_file() {
+                    return None;
+                }
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname != "meta.json" && !is_allowed_messages_file(&fname) {
+                    return None;
+                }
+                Some((fname, p))
+            })
+            .collect();
+        files.sort_by_key(|(fname, _)| if fname == "meta.json" { 1u8 } else { 0u8 });
+        for (fname, p) in files {
+            let rel_key = format!("hosts/{host_id}/sessions/{slug}/{fname}");
+            let full_key = client.full_key(&rel_key);
+            let ct = if fname.ends_with(".jsonl") {
+                "application/x-ndjson"
+            } else {
+                "application/json"
+            };
+            let data = fs::read(&p)?;
+            client.put_object(&full_key, &data, ct)?;
+            uploaded_keys.insert(full_key);
         }
     }
 
-    // Delete any previously uploaded S3 objects under hosts/<host_id>/sessions/ that are no longer
-    // part of the current upload set (both unshared slugs AND stale plaintext files replaced by E2EE/trimming).
-    let existing_keys = client.list_objects(&format!("hosts/{host_id}/sessions/"))?;
-    let mut removed_slugs: BTreeSet<String> = BTreeSet::new();
-    let prefix_rel = format!("hosts/{host_id}/sessions/");
-    for full_key in existing_keys {
-        if uploaded_keys.contains(&full_key) {
-            continue;
-        }
-        if let Some(rel) = client.strip_prefix(&full_key) {
-            if let Some(rest) = rel.strip_prefix(&prefix_rel) {
-                if let Some(slug) = rest.split('/').next() {
-                    if !slug.is_empty() {
+    // Fail-closed: only prune remote objects when ALL shared sessions staged cleanly
+    if staged.failed_count == 0 {
+        let existing_keys = client.list_objects(&format!("hosts/{host_id}/sessions/"))?;
+        let mut removed_slugs: BTreeSet<String> = BTreeSet::new();
+        let prefix_rel = format!("hosts/{host_id}/sessions/");
+        for full_key in existing_keys {
+            if uploaded_keys.contains(&full_key) {
+                continue;
+            }
+            if let Some(rel) = client.strip_prefix(&full_key) {
+                if let Some(rest) = rel.strip_prefix(&prefix_rel) {
+                    let parts: Vec<&str> = rest.split('/').collect();
+                    if parts.is_empty()
+                        || parts.iter().any(|p| *p == ".." || *p == "." || p.is_empty())
+                    {
+                        continue;
+                    }
+                    let slug = parts[0];
+                    if is_safe_slug(slug) {
                         client.delete_object(&full_key)?;
                         if !staged.allowed_slugs.contains(slug) {
                             removed_slugs.insert(slug.to_string());
@@ -1118,11 +1285,13 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
                 }
             }
         }
+        for slug in &removed_slugs {
+            if is_safe_slug(slug) {
+                let _ = fs::remove_dir_all(sessions_dir.join(slug));
+            }
+        }
+        report.unshared_removed = removed_slugs.len();
     }
-    for slug in &removed_slugs {
-        let _ = fs::remove_dir_all(sessions_dir.join(slug));
-    }
-    report.unshared_removed = removed_slugs.len();
 
     // Upload host.json manifest
     let host_meta = serde_json::json!({
@@ -1181,17 +1350,19 @@ fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Resu
         return Ok(report);
     }
 
-    // Remove previously synced sessions that were unshared (native files untouched)
-    if let Ok(entries) = fs::read_dir(&sessions_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if !p.is_dir() {
-                continue;
-            }
-            let slug = entry.file_name().to_string_lossy().to_string();
-            if !staged.allowed_slugs.contains(&slug) {
-                let _ = fs::remove_dir_all(&p);
-                report.unshared_removed += 1;
+    // Fail-closed: only prune previously synced sessions when ALL shared sessions staged cleanly
+    if staged.failed_count == 0 {
+        if let Ok(entries) = fs::read_dir(&sessions_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let slug = entry.file_name().to_string_lossy().to_string();
+                if !staged.allowed_slugs.contains(&slug) {
+                    let _ = fs::remove_dir_all(&p);
+                    report.unshared_removed += 1;
+                }
             }
         }
     }
@@ -1247,22 +1418,24 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         return Ok(report);
     }
 
-    // Remove any previously staged session directories that were unshared (originals untouched!)
-    if let Ok(entries) = fs::read_dir(&sessions_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if !p.is_dir() {
-                continue;
-            }
-            let slug = entry.file_name().to_string_lossy().to_string();
-            if !staged.allowed_slugs.contains(&slug) {
-                let rel = format!("hosts/{host_id}/sessions/{slug}");
-                let _ = run_git(
-                    &repo_dir,
-                    &["rm", "-r", "--cached", "--ignore-unmatch", &rel],
-                );
-                let _ = fs::remove_dir_all(&p);
-                report.unshared_removed += 1;
+    // Fail-closed: only prune previously staged sessions when ALL shared sessions staged cleanly
+    if staged.failed_count == 0 {
+        if let Ok(entries) = fs::read_dir(&sessions_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let slug = entry.file_name().to_string_lossy().to_string();
+                if !staged.allowed_slugs.contains(&slug) {
+                    let rel = format!("hosts/{host_id}/sessions/{slug}");
+                    let _ = run_git(
+                        &repo_dir,
+                        &["rm", "-r", "--cached", "--ignore-unmatch", &rel],
+                    );
+                    let _ = fs::remove_dir_all(&p);
+                    report.unshared_removed += 1;
+                }
             }
         }
     }
@@ -1403,6 +1576,11 @@ pub fn load_remote_shared_sessions_from(
             let Ok(meta) = serde_json::from_str::<SharedSessionMeta>(&raw_meta) else {
                 continue;
             };
+            // Enforce E2EE routing invariant: encrypted meta MUST ONLY pair with messages.agxenc
+            let expects_agxenc = meta.messages_file == "messages.agxenc";
+            if meta.encrypted != expects_agxenc {
+                continue;
+            }
             let msg_path_opt = if is_allowed_messages_file(&meta.messages_file) {
                 let candidate = s_dir.join(&meta.messages_file);
                 if candidate.is_file() {
@@ -1424,11 +1602,29 @@ pub fn load_remote_shared_sessions_from(
                     .get_or_insert_with(|| resolve_passphrase(&cfg.e2ee, None).ok())
                     .as_deref();
                 let expected_meta_aad = session_meta_aad(&meta.host, &meta.agent, &meta.id);
+                let rkey_for_rev = store_key(&meta.host, &meta.agent, &meta.id, true);
                 let decrypted_payload = match (pass_opt, meta.encrypted_meta.as_ref()) {
                     (Some(pass), Some(env))
                         if sanitize_host_id(&meta.host) == sanitize_host_id(&host_name) =>
                     {
-                        decrypt_json::<EncryptedMetaPayload>(env, pass, &expected_meta_aad).ok()
+                        decrypt_json::<EncryptedMetaPayload>(env, pass, &expected_meta_aad)
+                            .ok()
+                            .filter(|p| {
+                                // Verify meta <-> messages.agxenc payload hash binding when present
+                                if !p.payload_sha256.is_empty() {
+                                    let Some(ref mp) = msg_path_opt else {
+                                        return false;
+                                    };
+                                    let Ok(raw_enc) = fs::read(mp) else {
+                                        return false;
+                                    };
+                                    if sha256_hex(&raw_enc) != p.payload_sha256 {
+                                        return false;
+                                    }
+                                }
+                                // Reject rollback to an older revision than already observed
+                                check_and_record_e2ee_revision(&rkey_for_rev, p.revision, store)
+                            })
                     }
                     _ => None,
                 };
@@ -1509,33 +1705,26 @@ pub fn load_remote_shared_sessions_from(
             };
 
             let k = store_key(&session.host, &session.agent, &session.id, true);
-            if !meta.encrypted
-                && session.status != "locked"
-                && (!remote_decisions.is_empty()
-                    || !remote_lessons.is_empty()
-                    || !remote_turns.is_empty())
-            {
+            if !meta.encrypted && session.status != "locked" {
                 let needs_cache = store
                     .get(&k)
                     .map(|c| {
-                        (c.decisions.is_empty() && !remote_decisions.is_empty())
-                            || (c.lessons.is_empty() && !remote_lessons.is_empty())
-                            || (c.turn_summaries.is_empty() && !remote_turns.is_empty())
+                        c.decisions != remote_decisions
+                            || c.lessons != remote_lessons
+                            || c.turn_summaries != remote_turns
                     })
-                    .unwrap_or(true);
+                    .unwrap_or(
+                        !remote_decisions.is_empty()
+                            || !remote_lessons.is_empty()
+                            || !remote_turns.is_empty(),
+                    );
                 if needs_cache {
                     let k_clone = k.clone();
                     let _ = update_store(|st| {
                         let e = st.entry(k_clone).or_default();
-                        if e.decisions.is_empty() {
-                            e.decisions = remote_decisions;
-                        }
-                        if e.lessons.is_empty() {
-                            e.lessons = remote_lessons;
-                        }
-                        if e.turn_summaries.is_empty() {
-                            e.turn_summaries = remote_turns;
-                        }
+                        e.decisions = remote_decisions;
+                        e.lessons = remote_lessons;
+                        e.turn_summaries = remote_turns;
                     });
                 }
             }
@@ -1581,7 +1770,7 @@ pub fn sync_status(cfg: &AgxConfig, sessions: &[Session]) -> SyncStatusInfo {
             (s3_uri, format!("hosts/{host_id}"), root.is_dir())
         }
         _ => (
-            cfg.repo.clone(),
+            crate::config::redact_url_userinfo(&cfg.repo),
             format!("host/{host_id}"),
             root.join(".git").exists(),
         ),

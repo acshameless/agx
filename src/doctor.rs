@@ -75,7 +75,7 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
     } else if cfg.is_local_backend() {
         format!("local ({})", cfg.local_sync_dir)
     } else if !cfg.repo.is_empty() {
-        format!("git ({})", cfg.repo)
+        format!("git ({})", crate::config::redact_url_userinfo(&cfg.repo))
     } else {
         "local-only (no remote sync configured)".into()
     };

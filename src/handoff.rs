@@ -35,9 +35,18 @@ pub struct HandoffPack {
 /// Render a Turn/Line-indexed Markdown transcript so the receiving agent can grep/read ranges
 /// on demand without flooding its context window.
 pub fn render_indexed_transcript(session: &Session, msgs: &[NormalizedMessage]) -> String {
+    render_indexed_transcript_from(session, msgs, 1)
+}
+
+pub fn render_indexed_transcript_from(
+    session: &Session,
+    msgs: &[NormalizedMessage],
+    base_turn: usize,
+) -> String {
+    let base = base_turn.max(1);
     let mut body_sections: Vec<(usize, String, String, String)> = Vec::new();
     for (idx, m) in msgs.iter().enumerate() {
-        let turn = idx + 1;
+        let turn = base + idx;
         let role_label = if m.role == "user" {
             "USER"
         } else if m.role == "assistant" {

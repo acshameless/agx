@@ -153,14 +153,27 @@ impl AgentAdapter for KiroAdapter {
 }
 
 fn collect_json(dir: &Path, out: &mut Vec<PathBuf>) {
+    collect_json_bounded(dir, out, 0);
+}
+
+fn collect_json_bounded(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 10 {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let p = entry.path();
-        if p.is_dir() {
-            collect_json(&p, out);
-        } else if p.extension().and_then(|e| e.to_str()) == Some("json") {
+        if ft.is_dir() {
+            collect_json_bounded(&p, out, depth + 1);
+        } else if ft.is_file() && p.extension().and_then(|e| e.to_str()) == Some("json") {
             out.push(p);
         }
     }

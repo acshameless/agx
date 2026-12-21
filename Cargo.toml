@@ -1,7 +1,8 @@
 [package]
 name = "agx"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
+rust-version = "1.80"
 description = "agx - Shared local hub and relay for all AI agents (thinking, memory, skills, roles, and cross-agent handoff)"
 license = "MIT"
 repository = "https://github.com/acshameless/agx"

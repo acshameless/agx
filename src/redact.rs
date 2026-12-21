@@ -27,12 +27,14 @@ fn redactors() -> &'static CompiledRedactors {
                 r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b",
             ),
             ("AI_API_KEY", r"\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b"),
+            ("STRIPE_KEY", r"\b(?:rk_live_|rk_test_|whsec_)[A-Za-z0-9_-]{16,}\b"),
             (
                 "AWS_ACCESS_KEY",
                 r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b",
             ),
             ("GCP_API_KEY", r"\bAIza[0-9A-Za-z_-]{35}\b"),
-            ("SLACK_TOKEN", r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
+            ("GOOGLE_SECRET", r"\b(?:GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9._-]{20,}|1//[0-9A-Za-z_-]{20,})\b"),
+            ("SLACK_TOKEN", r"\b(?:xox[baprs]-[0-9A-Za-z-]{10,}|xapp-[0-9A-Za-z-]{10,})\b"),
             ("GITLAB_TOKEN", r"\bglpat-[A-Za-z0-9_-]{20,}\b"),
             ("HF_TOKEN", r"\bhf_[A-Za-z0-9]{20,}\b"),
             ("NPM_TOKEN", r"\bnpm_[A-Za-z0-9]{20,}\b"),
@@ -49,11 +51,11 @@ fn redactors() -> &'static CompiledRedactors {
             auth: Regex::new(r"(?i)\b(Bearer|Basic|Token|ApiKey)(\s+)([A-Za-z0-9._~+/=-]{16,})")
                 .expect("auth regex"),
             uri: Regex::new(
-                r"((?:https?|ftps?|sftp|ssh|smtps?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?)://[^/\s:@]*:)([^/\s@]+)(@)",
+                r"((?:https?|ftps?|sftp|ssh|smtps?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?)://(?:[^/\s:@]*:)?)([^/\s:@]+)(@)",
             )
             .expect("uri regex"),
             env: Regex::new(
-                r#"(?i)(\b[A-Z0-9_-]*(?:API[-_]?KEY|SECRET[-_]?KEY|SECRET|ACCESS[-_]?TOKEN|AUTH[-_]?TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[-_]?KEY|SIGNING[-_]?KEY)["']?\s*[:=]\s*["']?)([^\s"'\\,;{}]{12,})(["']?)"#,
+                r#"(?i)(\b[A-Z0-9_-]*(?:API[-_]?KEY|SECRET[-_]?KEY|SECRET[-_]?ACCESS[-_]?KEY|SECRET|ACCESS[-_]?TOKEN|AUTH[-_]?TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[-_]?KEY|SIGNING[-_]?KEY)[A-Z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"'\\,;{}]{12,})(["']?)"#,
             )
             .expect("env regex"),
         }

@@ -16,7 +16,7 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
 2. **Lost directories**: remembering which `cwd` each session ran in turns resuming work into archaeology.
 3. **Siloed across machines & agents**: moving a debugging session from **Claude Code on Linux** to **Codex or Cline on Windows** means losing context—or triggering path/MCP hallucinations if you copy raw logs blindly.
 
-`agx` solves all three with a **single static Rust binary**, an **offline-first** architecture, and a **strictly read-only** guarantee on your native agent directories (`~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`).
+`agx` solves all three with a **single static Rust binary**, an **offline-first** architecture, and a **strictly read-only** guarantee on your native agent session histories & databases (`~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`, etc.; native config or skill directories are only written when you explicitly run `agx init`—with `.agx.bak` backups—or `agx skills install`).
 
 ---
 
@@ -30,7 +30,7 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
   - **Interactive TUI (`agx`)**: 3-tab workbench (`Context` / `Branches` / `Workspaces`), wide split-pane inspector with **per-turn conversation summary lists**, **Decisions & Lessons**, `Ctrl+K` Command Palette, `Ctrl+F` hybrid search overlay, and Handoff Pre-flight (`H`).
   - **Local MCP Server (`agx mcp`)**: exposes `search_sessions`, `get_handoff`, `read_transcript_range` (redacted by default), and `list_branches` over JSON-RPC 2.0 stdio so any coding agent can autonomously recall context from another tool.
 - **Model-Driven Auto-Distillation & Per-Turn Summaries (`agx hook`, `agx config --distiller-preset`)**:
-  - Works 100% offline out of the box, and recommends configuring a fast local (Ollama) or cloud (`deepseek-flash` / OpenAI-compatible) model via `agx config --distiller-preset deepseek|ollama|openai` for high-quality **per-turn summary lists**, **Decisions**, **Lessons**, and reusable **`SKILL.md` / `RUNBOOK.md`** playbooks.
+  - Works 100% offline out of the box, and recommends configuring a fast local (Ollama) or cloud (`deepseek-chat` / OpenAI-compatible) model via `agx config --distiller-preset deepseek|ollama|openai` for high-quality **per-turn summary lists**, **Decisions**, **Lessons**, and reusable **`SKILL.md` / `RUNBOOK.md`** playbooks.
   - Every outbound LLM/embedding call is redacted first and gracefully falls back to offline mode when unreachable.
 - **Git-like Session Fork, Diff & Time-Travel (`agx fork`, `agx diff`, `agx branches`, `agx checkout`)**:
   - Fork any session or branch from turn `N` into isolated branches under `~/.agx/forks/`—native agent directories remain strictly read-only.
@@ -43,21 +43,21 @@ Every CLI coding agent (**Claude Code**, **OpenAI Codex CLI**, **Cline**, **Kiro
   - **Pre-Push Secret Redaction**: strips API keys, GitHub/AWS/GCP tokens, PEM keys, and large base64 blobs on *every* sync backend (`local`, `s3`, `git`) before encryption or upload.
   - **Client-Side E2EE**: XChaCha20-Poly1305 AEAD + Argon2id KDF encrypts both transcripts (`messages.agxenc`) and metadata (`encrypted_meta` in `meta.json`), keeping zero plaintext at rest in remote/sync storage.
 - **Refined Ratatui TUI**:
-  - Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar (`:search`, `:branches`, `:fork`, `:pull`, `:push`), directory drill-down (`p`), `[LOCKED]` indicator for ununlocked E2EE sessions, Describe view (`d`) with Decisions/Lessons, and Handoff Pre-flight (`H`).
+  - Vim navigation (`j/k/g/G`), live `/` filter, `:` command bar (`:search`, `:branches`, `:fork`, `:pull`, `:push`), directory drill-down (`p`), `[LOCKED]` indicator for locked E2EE sessions, Describe view (`d`) with Decisions/Lessons, and Handoff Pre-flight (`H`).
 
 ---
 
 ## Quick Start
 
 ```bash
-# Build from source (Rust 1.80+)
-cargo build --release
+# Install from source (Rust 1.80+)
+cargo install --path .
 
-# 1. Auto-detect installed agents & wire MCP + hooks (non-destructive)
+# 1. Auto-detect installed agents & wire MCP + hooks (non-destructive, creates .agx.bak)
 agx init
 
 # 2. (Recommended) Enable fast model distillation for per-turn summaries, Decisions & Lessons
-agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-flash
+agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-chat
 # or local Ollama: agx config --distiller-preset ollama
 
 # 3. Launch agx TUI across all local & synced coding agents

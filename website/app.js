@@ -39,6 +39,7 @@ const COPY = {
     mcpT1: "跨 Agent 混合检索，按相关度返回会话与轮次范围",
     mcpT2: "按起止轮次精准读取，默认自动脱敏，不塞爆上下文窗口",
     mcpT3: "返回带环境差异检查、关键决策与教训的结构化交接包",
+    mcpT4: "列出 ~/.agx/forks/ 下全部平行分叉及其血缘关系",
     featTitle: "为多 Agent 日常打磨的细节。",
     b1Title: "单一静态编译，无后台常驻",
     b1Desc: "不依赖 Node、Python 或外部数据库。启动即开，退出即释放，内置纯 Rust SigV4 S3/R2 客户端与 SQLite FTS5。",
@@ -59,11 +60,11 @@ const COPY = {
     st3: "GitHub · GitLab · Gitea 私有仓库（每主机独立分支）",
     faqTitle: "常见问题",
     q1: "agx 会修改或接管我的 Agent 吗？",
-    a1: "不会。agx 对所有 Agent 的原生历史目录与数据库保持严格只读，也不会包裹或代理你的 Agent 进程。所有索引、逐轮摘要、分叉与同步缓存都隔离存放在 ~/.agx/。",
+    a1: "不会。agx 对所有 Agent 的原生会话历史与数据库保持严格只读，也不会包裹或代理你的 Agent 进程；所有索引、逐轮摘要、分叉与同步缓存都隔离存放在 ~/.agx/。仅在你显式运行 agx init（自动生成 .agx.bak 备份）或 agx skills install 时，才会写入对应的 MCP/Hook 配置或技能目录。",
     q2: "支持哪些 AI Agent？未内置的工具能接入吗？",
-    a2: "内置支持 Claude Code、Codex、OpenCode、Reasonix、Hermes、Antigravity、Cline、Kiro、Gemini CLI、Cursor、Windsurf 等主流工具。其他任何保存本地 JSON / JSONL / SQLite 记录的 Agent，只需在 ~/.agx/adapters/ 放置一份声明式 TOML 配置即可接入。",
+    a2: "内置 9 款主流适配器：Claude Code、Codex、OpenCode、Reasonix、Hermes、Antigravity、Cline、Kiro、Gemini CLI。Cursor、Windsurf、Aider 或其他保存本地 JSON / JSONL / SQLite 记录的工具，只需在 ~/.agx/adapters/ 放置一份声明式 TOML 配置即可接入。",
     q3: "必须配置云端模型才能使用吗？",
-    a3: "不需要。agx 内置离线启发式摘要与 SQLite FTS5 全文检索，断网也能完整使用。配置低价高速云端模型（如 deepseek-flash）或本地 Ollama 后，会自动升级为更精准的逐轮摘要、决策提取与语义混合检索。",
+    a3: "不需要。agx 内置离线启发式摘要与 SQLite FTS5 全文检索，断网也能完整使用。配置低价高速云端模型（如 deepseek-chat）或本地 Ollama 后，会自动升级为更精准的逐轮摘要、决策提取与语义混合检索。",
     q4: "跨电脑同步时如何保证密钥不泄露？",
     a4: "默认所有记录仅本机可见，只有显式共享的会话才会同步。推送前会自动扫描并擦除常见 API Key、PAT、JWT、AWS 凭据与数据库连接串；开启 E2EE 后会在离开本机前完成 XChaCha20-Poly1305 客户端加密。",
     closeTitle: "多 Agent 协作，从此不断线。",
@@ -100,7 +101,7 @@ const COPY = {
     kBranch: "Branches",
     kHelp: "All keys",
     stat1: "Built-in agents, extensible via declarative TOML",
-    stat2: "Native directories mutated—strictly read-only",
+    stat2: "Native session histories never mutated—strictly read-only",
     stat3: "Sync backends: Local folder, S3 / R2, Private Git",
     stat4: "Automatic secret redaction + XChaCha20 encryption",
     relayTitle: "Start in one agent. Continue in any other.",
@@ -114,6 +115,7 @@ const COPY = {
     mcpT1: "Hybrid search across all agents returning ranked sessions and turn ranges",
     mcpT2: "Reads exact start..end turns, redacted by default so raw logs never bloat context",
     mcpT3: "Returns a structured handoff pack with 4D EnvDiff, Decisions, and Lessons",
+    mcpT4: "Lists all forked branches under ~/.agx/forks/ with full lineage",
     featTitle: "Built for multi-agent everyday work.",
     b1Title: "Single static binary, zero daemon",
     b1Desc: "No Node, Python, or external database. Starts instantly, exits cleanly, with pure-Rust SigV4 S3/R2 and SQLite FTS5 built in.",
@@ -134,9 +136,9 @@ const COPY = {
     st3: "GitHub · GitLab · Gitea private repo (per-host branches)",
     faqTitle: "Questions",
     q1: "Does agx modify or wrap my agents?",
-    a1: "Never. Native agent directories and databases remain strictly read-only, and agx never proxies your agent processes. All indexes, summaries, forks, and caches stay isolated under ~/.agx/.",
+    a1: "Never. Native agent session histories and databases remain strictly read-only, and agx never proxies your agent processes. All indexes, summaries, forks, and caches stay isolated under ~/.agx/. Native config or skill dirs are only touched when you explicitly run agx init (with .agx.bak backups) or agx skills install.",
     q2: "Which AI agents are supported?",
-    a2: "Built-in support includes Claude Code, Codex, OpenCode, Reasonix, Hermes, Antigravity, Cline, Kiro, Gemini CLI, Cursor, and Windsurf. Any other agent storing JSON, JSONL, or SQLite locally can be added via a TOML file in ~/.agx/adapters/.",
+    a2: "9 built-in adapters ship out of the box: Claude Code, Codex, OpenCode, Reasonix, Hermes, Antigravity, Cline, Kiro, and Gemini CLI. Cursor, Windsurf, Aider, or any other tool storing JSON, JSONL, or SQLite locally can be added via a declarative TOML file in ~/.agx/adapters/.",
     q3: "Do I need a cloud LLM key to use agx?",
     a3: "No. Offline heuristic summaries and SQLite FTS5 search work out of the box with zero network calls. Adding a fast cloud model or local Ollama upgrades summaries to structured per-turn lists and hybrid vector recall.",
     q4: "How are secrets protected during sync?",
@@ -275,12 +277,16 @@ const HANDOFFS = {
 
 const INSTALL_SNIPPETS = {
   macos: `# macOS (Apple Silicon)
-curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-darwin-arm64 -o /usr/local/bin/agx
-chmod +x /usr/local/bin/agx
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-darwin-arm64 -o ~/.local/bin/agx
+chmod +x ~/.local/bin/agx
+export PATH="$HOME/.local/bin:$PATH"
 agx init && agx`,
   linux: `# Linux (x86_64)
+mkdir -p ~/.local/bin
 curl -fsSL https://github.com/acshameless/agx/releases/latest/download/agx-linux-amd64 -o ~/.local/bin/agx
 chmod +x ~/.local/bin/agx
+export PATH="$HOME/.local/bin:$PATH"
 agx init && agx`,
   windows: `# Windows (PowerShell)
 Invoke-WebRequest -Uri "https://github.com/acshameless/agx/releases/latest/download/agx-windows-amd64.exe" -OutFile "$HOME\\agx.exe"

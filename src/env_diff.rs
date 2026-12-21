@@ -349,6 +349,14 @@ fn collect_git_info(cwd: &str) -> GitInfo {
     let git_out_raw = |args: &[&str]| -> Option<String> {
         Command::new("git")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.untrackedCache=false",
+                "--no-optional-locks",
+            ])
             .args(args)
             .current_dir(cwd)
             .output()

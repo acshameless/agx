@@ -49,6 +49,8 @@ pub struct CachedSessionMeta {
     pub shared_turn_range: Option<[usize; 2]>,
     #[serde(default)]
     pub encrypted: bool,
+    #[serde(default)]
+    pub sync_revision: u64,
 }
 
 pub type SummaryStore = BTreeMap<String, CachedSessionMeta>;
@@ -110,8 +112,11 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
             opts.mode(0o600);
         }
         let mut file = opts.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
     }
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
@@ -172,12 +177,18 @@ pub fn acquire_advisory_lock(
                 });
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let is_stale = fs::metadata(lock_path)
-                    .and_then(|m| m.modified())
+                let holder_alive = fs::read_to_string(lock_path)
                     .ok()
-                    .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
-                    .map(|age| age > stale_after)
+                    .and_then(|raw| parse_lock_pid(&raw))
+                    .map(is_pid_alive)
                     .unwrap_or(false);
+                let is_stale = !holder_alive
+                    && fs::metadata(lock_path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+                        .map(|age| age > stale_after)
+                        .unwrap_or(false);
                 if is_stale {
                     let stale_claim = lock_path.with_extension(format!(
                         "lock.stale.{}.{}",
@@ -215,6 +226,39 @@ where
     let mut store = load_store_checked()?;
     f(&mut store);
     save_store(&store)
+}
+
+fn parse_lock_pid(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix("pid=")?;
+    let num = rest.split(';').next()?;
+    num.parse::<u32>().ok()
+}
+
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        return std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 pub fn store_key(host: &str, agent: &str, sid: &str, is_remote: bool) -> String {

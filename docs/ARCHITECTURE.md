@@ -1,9 +1,9 @@
 # `agx` Architecture Specification
 
 ## 1. Core Design Invariants
-1. **Strictly Read-Only on Native Agent Data**: `agx` NEVER creates, mutates, or deletes files under `~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`, or any declarative/plugin adapter discovery root. All `agx` state (`config.json`, `summaries.json`, `index.db`, `forks/`, `adapters/`, `hook-queue/`, `distilled/`, `handoffs/`, `sync-repo/`, `s3-cache/`) lives exclusively under `~/.agx/`.
-2. **Offline-First & Zero-Network Default**: Full-text BM25 + semantic indexing/search, knowledge distillation, lifecycle hook processing, fork/diff, and the local MCP server operate with zero network calls by default. External HTTP calls occur only for explicitly configured `distiller.mode = "http"` or `s3`/`git` sync commands.
-3. **Single Static Binary**: Pure Rust (`ratatui` + `crossterm` + `rusqlite` bundled with FTS5 + `chacha20poly1305` + `argon2`), zero external runtime dependencies.
+1. **Strictly Read-Only on Native Agent Session Histories & Databases**: `agx` NEVER creates, mutates, or deletes native session histories or databases under `~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`, `~/.hermes`, `~/.local/share/opencode`, or any declarative/plugin adapter discovery root. All `agx` state (`config.json`, `summaries.json`, `index.db`, `forks/`, `adapters/`, `hook-queue/`, `distilled/`, `handoffs/`, `sync-repo/`, `s3-cache/`) lives exclusively under `~/.agx/`. Native agent config or skill directories are ONLY written when you explicitly run `agx init` (wiring MCP/hooks with `.agx.bak` backups) or `agx skills install` (explicitly copying a skill).
+2. **Offline-First & Zero-Network Default**: Full-text BM25 + semantic indexing/search, knowledge distillation, lifecycle hook processing, fork/diff, and the local MCP server operate with zero network calls by default. Outbound network calls occur only when you explicitly configure non-offline `distiller.mode` (`openai` / `ollama` / `http`), non-offline `embedding.mode` (`openai` / `ollama`), or invoke `s3`/`git` sync commands.
+3. **Single Static Binary**: Pure Rust (`ratatui` + `crossterm` + `rusqlite` bundled with FTS5 + `chacha20poly1305` + `argon2`), with no Node/Python/database runtime required (the optional `git` sync backend shells out to the local `git` CLI).
 4. **Cross-Machine & Cross-Agent First**: Every session is normalized into an agent-agnostic `Session` + `NormalizedMessage` model backed by the Open Agent Session JSON Schema v1 (`docs/schemas/agent-session.v1.schema.json`).
 
 ---
@@ -11,7 +11,7 @@
 ## 2. Subsystem Architecture
 
 ### 2.1 Pluggable Adapter Registry (`src/adapters/`)
-- **Built-in Adapters**: `claude-code`, `codex`, `cline`, `kiro`, `gemini`.
+- **Built-in Adapters (9)**: `claude-code`, `codex`, `opencode`, `reasonix`, `hermes`, `antigravity`, `cline`, `kiro`, `gemini`.
 - **Declarative & Plugin Adapters (`~/.agx/adapters/*.toml`)**:
   - `kind = "declarative"`: supports `json_array`, `json_object`, `jsonl`, `markdown`, and strictly read-only `sqlite` (`SQLITE_OPEN_READ_ONLY`) using JSON Pointers and SQL queries. Reference specs live in `docs/adapters/{cursor,windsurf,aider,opencode}.toml`.
   - `kind = "plugin"`: invokes `<command> discover` and `<command> parse <messages_path>` over stdout JSON.

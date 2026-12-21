@@ -699,6 +699,7 @@ fn main() -> Result<()> {
             auto_sync_agents,
             auto_share_on_match,
         } => {
+            cfg = agx::config::load_config_checked()?;
             let mut changed = false;
             if let Some(r) = repo {
                 cfg.repo = r;
@@ -783,7 +784,7 @@ fn main() -> Result<()> {
                     "deepseek" => {
                         cfg.distiller.mode = "openai".into();
                         cfg.distiller.endpoint = "https://api.deepseek.com/v1/chat/completions".into();
-                        cfg.distiller.model = "deepseek-flash".into();
+                        cfg.distiller.model = "deepseek-chat".into();
                         cfg.distiller.api_key_env = "DEEPSEEK_API_KEY".into();
                         changed = true;
                     }
@@ -1385,12 +1386,7 @@ fn main() -> Result<()> {
             };
 
             if let Some(out_path) = output {
-                if let Some(parent) = out_path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent)?;
-                    }
-                }
-                fs::write(&out_path, &rendered)?;
+                agx::store::atomic_write_bytes(&out_path, rendered.as_bytes())?;
                 println!("Exported ({fmt_low}) -> {}", out_path.display());
             } else {
                 print!("{rendered}");
@@ -1441,7 +1437,7 @@ fn main() -> Result<()> {
                     println!(
                         "\nTip: Enable high-quality auto-distillation (per-turn summaries, Decisions & Lessons):"
                     );
-                    println!("  agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-flash");
+                    println!("  agx config --distiller-preset deepseek   # uses $DEEPSEEK_API_KEY + deepseek-chat");
                     println!("  agx config --distiller-preset ollama     # uses local Ollama (qwen2.5:7b)");
                 }
             }
@@ -1463,12 +1459,7 @@ fn main() -> Result<()> {
                 );
             }
             if let Some(out_path) = output {
-                if let Some(parent) = out_path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent)?;
-                    }
-                }
-                fs::write(&out_path, &att.markdown)?;
+                agx::store::atomic_write_bytes(&out_path, att.markdown.as_bytes())?;
                 println!(
                     "Wrote PR reasoning attachment ({}/{} turns, {} secret(s) redacted) -> {}",
                     att.included_turns,

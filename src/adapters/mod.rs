@@ -35,18 +35,43 @@ pub fn read_first_lines(path: &Path, max_lines: usize) -> Vec<String> {
 /// Strictly read-only SQLite opener shared across SQLite-backed adapters (OpenCode, Hermes, etc.).
 /// Falls back to `immutable=1` URI when a WAL/SHM directory is read-only.
 pub fn open_sqlite_readonly(db_path: &Path) -> Result<Connection> {
-    if let Ok(conn) = Connection::open_with_flags(
+    match Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) {
-        let _ = conn.busy_timeout(Duration::from_millis(1500));
-        let probe_ok = conn
-            .prepare("SELECT 1 FROM sqlite_master LIMIT 1")
-            .and_then(|mut stmt| stmt.exists([]))
-            .is_ok();
-        if probe_ok {
-            return Ok(conn);
+        Ok(conn) => {
+            let _ = conn.busy_timeout(Duration::from_millis(1500));
+            match conn
+                .prepare("SELECT 1 FROM sqlite_master LIMIT 1")
+                .and_then(|mut stmt| stmt.exists([]))
+            {
+                Ok(_) => return Ok(conn),
+                Err(rusqlite::Error::SqliteFailure(err, _))
+                    if matches!(
+                        err.code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    ) =>
+                {
+                    return Err(anyhow::anyhow!(
+                        "SQLite database {} is locked/busy; refusing unsafe immutable fallback",
+                        db_path.display()
+                    ));
+                }
+                Err(_) => {}
+            }
         }
+        Err(rusqlite::Error::SqliteFailure(err, _))
+            if matches!(
+                err.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) =>
+        {
+            return Err(anyhow::anyhow!(
+                "SQLite database {} is locked/busy; refusing unsafe immutable fallback",
+                db_path.display()
+            ));
+        }
+        Err(_) => {}
     }
     let abs = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
     let mut s = abs.to_string_lossy().replace('\\', "/");
@@ -259,7 +284,7 @@ pub fn discover_all_sessions(
                         s.env_fingerprint = c.env_fingerprint.clone();
                         s.lineage = c.lineage.clone();
                         s.sync_state = if s.shared {
-                            if c.synced_mtime > 0.0 && s.mtime <= c.synced_mtime + 1.0 {
+                            if c.synced_mtime > 0.0 && s.mtime <= c.synced_mtime {
                                 SyncState::Shared
                             } else {
                                 SyncState::Dirty

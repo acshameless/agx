@@ -203,7 +203,7 @@ fn test_tui_handles_non_ascii_timestamp_and_narrow_terminal() {
         favorite: false,
         cwd: "/tmp/中文目录".into(),
         status: "saved".into(),
-        model: "deepseek-flash".into(),
+        model: "deepseek-chat".into(),
         updated_at: "二零二六年十二月十九日".into(),
         mtime: 1.0,
         messages_path: None,
@@ -217,6 +217,17 @@ fn test_tui_handles_non_ascii_timestamp_and_narrow_terminal() {
     let backend = TestBackend::new(40, 12);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        rendered.contains("agx") || rendered.contains("中文"),
+        "narrow TUI render should contain visible chrome/content"
+    );
 }
 
 #[test]

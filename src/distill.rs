@@ -44,8 +44,11 @@ pub fn distill_session(
 ) -> DistillationOutput {
     let mode = cfg.distiller.mode.trim().to_ascii_lowercase();
     if mode == "http" || mode == "ollama" || mode == "openai" {
-        if let Ok(out) = distill_with_http(cfg, session, msgs) {
-            return out;
+        match distill_with_http(cfg, session, msgs) {
+            Ok(out) => return out,
+            Err(e) => {
+                eprintln!("[agx distill] HTTP distiller ({mode}) failed, falling back to offline heuristic: {e}");
+            }
         }
     }
     distill_session_offline(session, msgs)
@@ -412,6 +415,7 @@ fn distill_with_http(
 
     let timeout = Duration::from_secs(cfg.distiller.timeout_secs.max(1));
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_read(timeout)
         .timeout_write(timeout)
         .timeout_connect(timeout)

@@ -254,10 +254,8 @@ pub fn enqueue_hook_event(event: &HookEvent) -> Result<PathBuf> {
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
     let final_path = queue_dir.join(format!("{safe_id}.json"));
-    let tmp_path = queue_dir.join(format!(".tmp-{safe_id}.part"));
     let content = serde_json::to_string_pretty(event)? + "\n";
-    fs::write(&tmp_path, content)?;
-    fs::rename(&tmp_path, &final_path)?;
+    crate::store::atomic_write_bytes(&final_path, content.as_bytes())?;
     Ok(final_path)
 }
 
@@ -287,27 +285,7 @@ pub fn resolve_worker_binary() -> String {
 }
 
 fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        match Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-        {
-            Ok(status) => status.success(),
-            Err(_) => true,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        true
-    }
+    crate::store::is_pid_alive(pid)
 }
 
 fn is_lock_held_by_live_worker(queue_dir: &Path) -> bool {
@@ -437,11 +415,12 @@ fn move_to_deadletter(queue_dir: &Path, path: &Path) {
     let dead_dir = queue_dir.join("deadletter");
     if fs::create_dir_all(&dead_dir).is_ok() {
         if let Some(fname) = path.file_name() {
-            let _ = fs::rename(path, dead_dir.join(fname));
-            return;
+            if fs::rename(path, dead_dir.join(fname)).is_ok() {
+                return;
+            }
         }
     }
-    let _ = fs::remove_file(path);
+    // Fail-closed: if moving to deadletter fails, preserve the source event instead of deleting it.
 }
 
 fn append_activity_log(queue_dir: &Path, line: &str) {
@@ -454,7 +433,8 @@ fn append_activity_log(queue_dir: &Path, line: &str) {
         let start = lines.len() - ACTIVITY_LOG_MAX_LINES;
         lines = lines[start..].to_vec();
     }
-    let _ = fs::write(&log_path, lines.join("\n") + "\n");
+    let payload = lines.join("\n") + "\n";
+    let _ = crate::store::atomic_write_bytes(&log_path, payload.as_bytes());
 }
 
 fn resolve_session_and_messages(
@@ -492,9 +472,15 @@ fn resolve_session_and_messages(
     // 3. Direct read-only parse of transcript_path if regular non-symlink file exists
     if let Some(ref tp) = event.transcript_path {
         let tp_path = Path::new(tp);
-        let is_safe_file = fs::symlink_metadata(tp_path)
-            .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+        let parent_not_symlink = tp_path
+            .parent()
+            .and_then(|p| fs::symlink_metadata(p).ok())
+            .map(|m| !m.file_type().is_symlink())
             .unwrap_or(false);
+        let is_safe_file = parent_not_symlink
+            && fs::symlink_metadata(tp_path)
+                .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+                .unwrap_or(false);
         if is_safe_file {
             let sid = if !event.session_id.is_empty() {
                 event.session_id.clone()
@@ -567,8 +553,9 @@ fn resolve_session_and_messages(
         }
     }
 
-    // 4. Match by agent + cwd (most recent)
-    if !event.cwd.is_empty() {
+    // 4. Match by agent + cwd (most recent) ONLY when no explicit session_id was provided.
+    // Fail-closed: if the hook named a specific session_id that was not found, never guess another session.
+    if event.session_id.is_empty() && !event.cwd.is_empty() {
         let mut by_cwd: Vec<&Session> = discovered
             .iter()
             .filter(|s| s.agent.eq_ignore_ascii_case(&event.agent) && s.cwd == event.cwd)
@@ -649,6 +636,27 @@ fn resolve_session_and_messages(
     None
 }
 
+fn path_has_prefix(cwd: &str, prefix: &str) -> bool {
+    let scwd = cwd.trim().replace('\\', "/");
+    let pref = prefix.trim().replace('\\', "/");
+    if scwd.is_empty() || pref.is_empty() {
+        return false;
+    }
+    let scwd_norm = scwd.trim_end_matches('/');
+    let pref_norm = pref.trim_end_matches('/');
+    if pref_norm.is_empty() {
+        // Root "/" prefix
+        return scwd.starts_with('/');
+    }
+    if scwd_norm == pref_norm {
+        return true;
+    }
+    scwd_norm
+        .strip_prefix(pref_norm)
+        .map(|rest| rest.starts_with('/'))
+        .unwrap_or(false)
+}
+
 /// Evaluate rule-based auto-sync eligibility for a session.
 pub fn should_auto_sync(cfg: &AgxConfig, session: &Session, turn_count: usize) -> bool {
     if session.is_remote || !cfg.is_sync_configured() {
@@ -672,11 +680,10 @@ pub fn should_auto_sync(cfg: &AgxConfig, session: &Session, turn_count: usize) -
             return false;
         }
         if !rules.cwd_prefixes.is_empty() {
-            let scwd = session.cwd.replace('\\', "/");
-            let matched_prefix = rules.cwd_prefixes.iter().any(|pref| {
-                let p = pref.trim().replace('\\', "/");
-                !p.is_empty() && scwd.starts_with(&p)
-            });
+            let matched_prefix = rules
+                .cwd_prefixes
+                .iter()
+                .any(|pref| path_has_prefix(&session.cwd, pref));
             if !matched_prefix {
                 return false;
             }

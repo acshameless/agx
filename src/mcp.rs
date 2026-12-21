@@ -3,7 +3,7 @@ use crate::config::{handoffs_dir, load_config, sanitize_host_id};
 use crate::distill::distill_session;
 use crate::env_diff::{collect_env_fingerprint, compute_env_diff};
 use crate::fork::{list_branches, load_branch, ForkBranchMeta};
-use crate::handoff::{auto_match_local_cwd, render_indexed_transcript, run_pre_handoff_hook};
+use crate::handoff::{auto_match_local_cwd, run_pre_handoff_hook};
 use crate::index::{session_to_indexable_doc, IndexableDoc, SearchFilter, SearchIndex, SearchMode};
 use crate::model::{EnvFingerprint, NormalizedMessage, Session, SyncState};
 use crate::redact::{redact_text, RedactionStats};
@@ -107,6 +107,14 @@ pub fn serve_stdio(cfg: McpServerConfig) -> Result<()> {
 pub fn handle_jsonrpc_line(line: &str, cfg: &McpServerConfig) -> Option<Value> {
     if line.trim().is_empty() {
         return None;
+    }
+    const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
+    if line.len() > MAX_MCP_LINE_BYTES {
+        return Some(jsonrpc_error(
+            Value::Null,
+            -32600,
+            "Invalid Request: payload exceeds 4 MiB limit",
+        ));
     }
 
     let parsed: Value = match serde_json::from_str(line) {
@@ -667,22 +675,37 @@ fn tool_search_sessions(
         SearchMode::Hybrid => "hybrid",
     };
 
+    let mut rstats = RedactionStats::default();
     let results_json: Vec<Value> = hits
         .iter()
         .map(|h| {
+            let safe_cwd = redact_text(&h.cwd, &mut rstats);
+            let safe_summary = redact_text(&h.summary, &mut rstats);
+            let safe_raw_title = redact_text(&h.raw_title, &mut rstats);
+            let safe_tags: Vec<String> = h.tags.iter().map(|t| redact_text(t, &mut rstats)).collect();
+            let safe_decisions: Vec<String> = h
+                .decisions
+                .iter()
+                .map(|d| redact_text(d, &mut rstats))
+                .collect();
+            let safe_lessons: Vec<String> = h
+                .lessons
+                .iter()
+                .map(|l| redact_text(l, &mut rstats))
+                .collect();
             json!({
                 "id": h.id,
                 "agent": h.agent,
                 "host": h.host,
                 "is_remote": h.is_remote,
                 "is_fork": h.is_fork,
-                "cwd": h.cwd,
+                "cwd": safe_cwd,
                 "updated_at": h.updated_at,
-                "summary": h.summary,
-                "raw_title": h.raw_title,
-                "tags": h.tags,
-                "decisions": h.decisions,
-                "lessons": h.lessons,
+                "summary": safe_summary,
+                "raw_title": safe_raw_title,
+                "tags": safe_tags,
+                "decisions": safe_decisions,
+                "lessons": safe_lessons,
                 "turn_count": h.turn_count,
                 "score": h.score
             })
@@ -696,25 +719,27 @@ fn tool_search_sessions(
             "Found {} session(s) (mode={mode_str}):",
             hits.len()
         )];
-        for (i, h) in hits.iter().enumerate() {
-            let title = if !h.summary.is_empty() {
-                &h.summary
+        for (i, r) in results_json.iter().enumerate() {
+            let summary_s = r["summary"].as_str().unwrap_or("");
+            let raw_title_s = r["raw_title"].as_str().unwrap_or("");
+            let title = if !summary_s.is_empty() {
+                summary_s
             } else {
-                &h.raw_title
+                raw_title_s
             };
-            let fork_badge = if h.is_fork { " [fork]" } else { "" };
-            let remote_badge = if h.is_remote { " [remote]" } else { "" };
+            let fork_badge = if r["is_fork"].as_bool().unwrap_or(false) { " [fork]" } else { "" };
+            let remote_badge = if r["is_remote"].as_bool().unwrap_or(false) { " [remote]" } else { "" };
             lines.push(format!(
                 "{}. {}:{} ({}{}{} | {} | {} turns | score={:.3}) — {}",
                 i + 1,
-                h.agent,
-                h.id,
-                h.host,
+                r["agent"].as_str().unwrap_or(""),
+                r["id"].as_str().unwrap_or(""),
+                r["host"].as_str().unwrap_or(""),
                 remote_badge,
                 fork_badge,
-                h.cwd,
-                h.turn_count,
-                h.score,
+                r["cwd"].as_str().unwrap_or(""),
+                r["turn_count"].as_u64().unwrap_or(0),
+                r["score"].as_f64().unwrap_or(0.0),
                 title
             ));
         }
@@ -904,7 +929,15 @@ fn tool_get_handoff(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
     {
-        Some(c) => c,
+        Some(c) => {
+            if !std::path::Path::new(&c).is_dir() {
+                return Err((
+                    -32602,
+                    format!("Invalid params: `target_cwd` does not exist or is not a directory: {c}"),
+                ));
+            }
+            c
+        }
         None => match cfg.workspace.as_ref() {
             Some(ws) => ws.to_string_lossy().into_owned(),
             None => {
@@ -958,8 +991,36 @@ fn tool_get_handoff(
         } else {
             distilled.lessons
         };
+        let (summary, decisions, lessons) = (summary, decisions, lessons);
         (summary, decisions, lessons)
     };
+    let mut dto_stats = RedactionStats::default();
+    let summary = redact_text(&summary, &mut dto_stats);
+    let decisions: Vec<String> = decisions
+        .iter()
+        .map(|d| redact_text(d, &mut dto_stats))
+        .collect();
+    let lessons: Vec<String> = lessons
+        .iter()
+        .map(|l| redact_text(l, &mut dto_stats))
+        .collect();
+    let mut diff = diff;
+    diff.critical = diff
+        .critical
+        .iter()
+        .map(|s| redact_text(s, &mut dto_stats))
+        .collect();
+    diff.warn = diff
+        .warn
+        .iter()
+        .map(|s| redact_text(s, &mut dto_stats))
+        .collect();
+    diff.info = diff
+        .info
+        .iter()
+        .map(|s| redact_text(s, &mut dto_stats))
+        .collect();
+    let safe_target_cwd = redact_text(&eff_target_cwd, &mut dto_stats);
 
     let mut handoff_md_path_str: Option<String> = None;
     let mut transcript_md_path_str: Option<String> = None;
@@ -1052,7 +1113,11 @@ fn tool_get_handoff(
         let latest_path = handoffs_dir().join("latest.md");
 
         let mut rstats = RedactionStats::default();
-        let raw_transcript_md = render_indexed_transcript(&resolved.session, &sliced_msgs);
+        let raw_transcript_md = crate::handoff::render_indexed_transcript_from(
+            &resolved.session,
+            &sliced_msgs,
+            start_turn,
+        );
         let transcript_md = redact_text(&raw_transcript_md, &mut rstats);
         if let Err(e) = crate::store::atomic_write_bytes(&transcript_path, transcript_md.as_bytes()) {
             return Err((-32603, format!("Failed to write transcript.md: {e}")));
@@ -1125,7 +1190,7 @@ fn tool_get_handoff(
             "source_host": resolved.session.host,
             "branch": resolved.branch_meta.as_ref().map(|b| b.branch_id.clone()),
             "target_agent": eff_target_agent,
-            "target_cwd": eff_target_cwd,
+            "target_cwd": safe_target_cwd,
             "total_turns": total_turns,
             "start_turn": if total_turns == 0 { 0 } else { start_turn },
             "end_turn": end_turn,
