@@ -51,14 +51,23 @@ fn backup_once(path: &Path) -> Result<()> {
     }
     let bak = PathBuf::from(format!("{}.agx.bak", path.display()));
     if !bak.exists() {
-        fs::copy(path, &bak)
+        let bytes = fs::read(path)
+            .with_context(|| format!("failed to read {} for backup", path.display()))?;
+        crate::store::atomic_write_bytes(&bak, &bytes)
             .with_context(|| format!("failed to backup {} to {}", path.display(), bak.display()))?;
     }
     Ok(())
 }
 
 fn shell_single_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+    #[cfg(windows)]
+    {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    }
+    #[cfg(not(windows))]
+    {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 fn atomic_write_str(path: &Path, content: &str) -> Result<()> {

@@ -81,6 +81,13 @@ fn extract_summary(content: &str) -> String {
     String::new()
 }
 
+fn is_safe_regular_file(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => !meta.file_type().is_symlink() && meta.file_type().is_file(),
+        Err(_) => false,
+    }
+}
+
 fn scan_markdown_dir(
     dir: &Path,
     kind: &str,
@@ -88,6 +95,11 @@ fn scan_markdown_dir(
     out: &mut Vec<SkillRecord>,
     seen: &mut BTreeSet<String>,
 ) {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return;
+        }
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -101,7 +113,7 @@ fn scan_markdown_dir(
         let p = entry.path();
         if ft.is_dir() {
             let skill_md = p.join("SKILL.md");
-            if skill_md.is_file() {
+            if is_safe_regular_file(&skill_md) {
                 let name = entry.file_name().to_string_lossy().to_string();
                 push_skill_file(&skill_md, &name, kind, source, out, seen);
             }
@@ -127,6 +139,9 @@ fn push_skill_file(
     out: &mut Vec<SkillRecord>,
     seen: &mut BTreeSet<String>,
 ) {
+    if !is_safe_regular_file(path) {
+        return;
+    }
     let key = path.to_string_lossy().to_string();
     if !seen.insert(key.clone()) {
         return;
@@ -169,25 +184,29 @@ pub fn list_skills(workspace: Option<&Path>) -> Vec<SkillRecord> {
         &mut seen,
     );
 
-    // 3. Agent-native directories (strictly read-only)
+    // 3. Agent-native directories (strictly read-only, symlinks rejected)
     if let Some(home) = dirs::home_dir() {
         scan_markdown_dir(&home.join(".agents/skills"), "skill", "shared-agents", &mut out, &mut seen);
         scan_markdown_dir(&home.join(".claude/skills"), "skill", "claude-code", &mut out, &mut seen);
         scan_markdown_dir(&home.join(".codex/skills"), "skill", "codex", &mut out, &mut seen);
         scan_markdown_dir(&home.join(".cline/rules"), "rule", "cline", &mut out, &mut seen);
+        scan_markdown_dir(&home.join(".gemini/skills"), "skill", "gemini", &mut out, &mut seen);
+        scan_markdown_dir(&home.join(".kiro/steering"), "rule", "kiro", &mut out, &mut seen);
+        scan_markdown_dir(&home.join(".config/opencode/skills"), "skill", "opencode", &mut out, &mut seen);
+        scan_markdown_dir(&home.join(".cursor/rules"), "rule", "cursor", &mut out, &mut seen);
         let claude_md = home.join(".claude/CLAUDE.md");
-        if claude_md.is_file() {
+        if is_safe_regular_file(&claude_md) {
             push_skill_file(&claude_md, "global-claude-md", "rule", "claude-code", &mut out, &mut seen);
         }
     }
 
-    // 4. Optional workspace-level rules & skills
+    // 4. Optional workspace-level rules & skills (symlinks rejected)
     if let Some(ws) = workspace {
         scan_markdown_dir(&ws.join(".agents/skills"), "skill", "workspace", &mut out, &mut seen);
         scan_markdown_dir(&ws.join(".claude/skills"), "skill", "workspace", &mut out, &mut seen);
         for fname in ["AGENTS.md", "CLAUDE.md", ".cursorrules"] {
             let fp = ws.join(fname);
-            if fp.is_file() {
+            if is_safe_regular_file(&fp) {
                 push_skill_file(&fp, fname, "rule", "workspace", &mut out, &mut seen);
             }
         }
@@ -212,6 +231,9 @@ pub fn get_skill(name_or_path: &str, workspace: Option<&Path>) -> Result<(SkillR
         .ok_or_else(|| anyhow!("No skill/rule/role matching '{name_or_path}'"))?
         .clone();
 
+    if !is_safe_regular_file(Path::new(&matched.path)) {
+        return Err(anyhow!("Refusing to read non-regular or symlinked skill file: {}", matched.path));
+    }
     let raw = fs::read_to_string(&matched.path)?;
     let mut stats = RedactionStats::default();
     let clean = redact_text(&raw, &mut stats);
@@ -256,9 +278,14 @@ pub fn install_skill_to_agents(
             "claude" | "claude-code" => home.join(".claude/skills").join(&slug).join("SKILL.md"),
             "codex" => home.join(".codex/skills").join(&slug).join("SKILL.md"),
             "cline" => home.join(".cline/rules").join(format!("{slug}.md")),
+            "gemini" => home.join(".gemini/skills").join(&slug).join("SKILL.md"),
+            "kiro" => home.join(".kiro/steering").join(format!("{slug}.md")),
+            "opencode" => home.join(".config/opencode/skills").join(&slug).join("SKILL.md"),
+            "cursor" => home.join(".cursor/rules").join(format!("{slug}.md")),
+            "windsurf" => home.join(".codeium/windsurf/memories").join(format!("{slug}.md")),
             other => {
                 return Err(anyhow!(
-                    "Unsupported skill install target '{other}' (use: shared-agents, claude-code, codex, cline)"
+                    "Unsupported skill install target '{other}' (use: shared-agents, claude-code, codex, cline, gemini, kiro, opencode, cursor, windsurf)"
                 ));
             }
         };

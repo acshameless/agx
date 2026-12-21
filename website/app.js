@@ -24,7 +24,7 @@ const COPY = {
     kHandoff: "交接",
     kBranch: "分支",
     kHelp: "全部键位",
-    stat1: "主流 Agent 开箱接入，TOML 任意扩展",
+    stat1: "内置主流 Agent 适配器，TOML 任意扩展",
     stat2: "原生目录零改写，始终严格只读",
     stat3: "本地目录、S3 / R2 与私有 Git 自由同步",
     stat4: "密钥自动脱敏 + XChaCha20 端到端加密",
@@ -47,7 +47,7 @@ const COPY = {
     b3Title: "平行分叉与 Diff",
     b3Desc: "从第 N 轮 agx fork 出两个分支，交给不同 Agent 并行探索，再用 agx diff 对比思路。",
     b4Title: "脱敏 PR 思维链",
-    b4Desc: "agx pr --turns 4..10 --copy 一键生成干净的排查摘要附在 PR 里，讲清当初为什么这么改。",
+    b4Desc: "agx pr cc-auth-fix --turns 4..10 --copy 一键生成干净的排查摘要附在 PR 里，讲清当初为什么这么改。",
     b5Title: "TOML 声明式扩展",
     b5Desc: "任何新 Agent 只需在 ~/.agx/adapters/ 放置一份 TOML 即可接入统一检索与交接，无需重新编译。",
     b6Title: "多机与团队自由同步",
@@ -122,7 +122,7 @@ const COPY = {
     b3Title: "Parallel forks & diff",
     b3Desc: "Fork from turn N with agx fork so two agents explore competing designs, then compare with agx diff.",
     b4Title: "Redacted PR reasoning",
-    b4Desc: "Run agx pr --turns 4..10 --copy to attach clean troubleshooting context straight to a pull request.",
+    b4Desc: "Run agx pr cc-auth-fix --turns 4..10 --copy to attach clean troubleshooting context straight to a pull request.",
     b5Title: "Declarative TOML adapters",
     b5Desc: "Drop a small TOML file into ~/.agx/adapters/ to connect any other agent without recompiling.",
     b6Title: "Sync on your own terms",
@@ -263,7 +263,7 @@ const HANDOFFS = {
     ]
   },
   claude: {
-    cmd: "agx handoff rx-k8s-dns --to claude --launch",
+    cmd: "agx handoff rx-k8s-dns --to claude-code --launch",
     lines: [
       ["OK", "t-ok", "Cross-machine bundle pulled from Cloudflare R2 (linux-dev → mac-studio)"],
       ["WARN", "t-warn", "Auto-remapped /srv/k8s-netpol → ~/k8s-netpol"],
@@ -433,7 +433,7 @@ function renderTui() {
       ? `opencode → agx.search_sessions({ query: "oauth refresh race" })
   hit: claude-code:cc-auth-fix (score 0.94, 14 turns)
 
-opencode → agx.read_transcript_range({ id: "cc-auth-fix", turns: "9..11", redact: true })
+opencode → agx.read_transcript_range({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11, redact: true })
   Turn 10: Finalized RefreshGuard<T> using tokio::sync::watch + 30s skew.
   Result : 3 redacted turns loaded (420 tokens, 0 secrets).`
       : mcpMode === "skill"

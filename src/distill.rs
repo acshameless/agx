@@ -9,7 +9,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -447,9 +446,23 @@ fn distill_with_http(
     let val: Value = serde_json::from_str(&resp_text)
         .map_err(|e| anyhow!("HTTP distiller JSON parse failed: {e}"))?;
 
+    let redact_out = |mut d: DistillationOutput| -> DistillationOutput {
+        let mut st = RedactionStats::default();
+        d.summary = redact_text(&d.summary, &mut st);
+        d.decisions = d.decisions.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        d.lessons = d.lessons.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        d.actions = d.actions.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        d.tags = d.tags.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        d.turn_summaries = d.turn_summaries.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        if d.turn_summaries.is_empty() {
+            d.turn_summaries = extract_turn_summaries(msgs);
+        }
+        d
+    };
+
     if let Ok(direct) = serde_json::from_value::<DistillationOutput>(val.clone()) {
         if !direct.summary.is_empty() || !direct.decisions.is_empty() || !direct.lessons.is_empty() {
-            return Ok(direct);
+            return Ok(redact_out(direct));
         }
     }
 
@@ -461,11 +474,8 @@ fn distill_with_http(
         .ok_or_else(|| anyhow!("Unrecognized HTTP distiller response shape"))?;
 
     let stripped = strip_json_code_fence(raw_content);
-    let mut parsed: DistillationOutput = serde_json::from_str(stripped)?;
-    if parsed.turn_summaries.is_empty() {
-        parsed.turn_summaries = extract_turn_summaries(msgs);
-    }
-    Ok(parsed)
+    let parsed: DistillationOutput = serde_json::from_str(stripped)?;
+    Ok(redact_out(parsed))
 }
 
 fn strip_json_code_fence(raw: &str) -> &str {
@@ -776,12 +786,7 @@ pub fn write_distilled_output(
             distilled_dir().join(&knowledge.slug).join(filename)
         }
     };
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = target.with_extension("md.tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(tmp, &target)?;
+    crate::store::atomic_write_bytes(&target, content.as_bytes())?;
     Ok(target)
 }
 

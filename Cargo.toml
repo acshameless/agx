@@ -1,6 +1,6 @@
 [package]
 name = "agx"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
 description = "agx - Shared local hub and relay for all AI agents (thinking, memory, skills, roles, and cross-agent handoff)"
 license = "MIT"

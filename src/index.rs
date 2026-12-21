@@ -230,7 +230,15 @@ impl SearchIndex {
             pending.push((doc, hash, vec, actual_ek));
         }
 
-        if pending.is_empty() {
+        let live_keys: std::collections::HashSet<&str> =
+            docs.iter().map(|d| d.session_key.as_str()).collect();
+        let stale_keys: Vec<String> = existing
+            .keys()
+            .filter(|k| !live_keys.contains(k.as_str()))
+            .cloned()
+            .collect();
+
+        if pending.is_empty() && stale_keys.is_empty() {
             return Ok(0);
         }
 
@@ -238,6 +246,14 @@ impl SearchIndex {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
+        for sk in &stale_keys {
+            tx.execute("DELETE FROM session_vectors WHERE session_key = ?1", params![sk])?;
+            tx.execute(
+                "DELETE FROM sessions_fts WHERE rowid IN (SELECT rowid FROM sessions_meta WHERE session_key = ?1)",
+                params![sk],
+            )?;
+            tx.execute("DELETE FROM sessions_meta WHERE session_key = ?1", params![sk])?;
+        }
         let updated = pending.len();
         for (doc, hash, vec, actual_ek) in pending {
             upsert_doc_in_tx(&tx, doc, &hash, &vec, &actual_ek)?;
@@ -353,26 +369,57 @@ impl SearchIndex {
         if fts_query.is_empty() {
             return Ok(Vec::new());
         }
-        let mut stmt = self.conn.prepare(
+        let mut sql = String::from(
             "SELECT m.session_key, m.id, m.agent, m.host, m.is_remote, m.is_fork, m.cwd, m.updated_at,
                     m.summary, m.raw_title, m.tags_json, m.decisions_json, m.lessons_json, m.turn_count,
                     bm25(sessions_fts, 2.0, 3.0, 2.0, 2.5, 2.5, 1.0) AS raw_bm25
              FROM sessions_fts
              JOIN sessions_meta m ON m.rowid = sessions_fts.rowid
-             WHERE sessions_fts MATCH ?1
-             ORDER BY bm25(sessions_fts, 2.0, 3.0, 2.0, 2.5, 2.5, 1.0) ASC
-             LIMIT 500",
-        )?;
-        let rows = stmt.query_map(params![fts_query], |row| {
-            let raw_bm25: f64 = row.get(14)?;
-            let pos_score = (-raw_bm25).max(0.0);
-            row_to_search_hit(row, pos_score, Some(pos_score), None)
-        })?;
+             WHERE sessions_fts MATCH ?1",
+        );
+        if !filter.include_remote {
+            sql.push_str(" AND m.is_remote = 0");
+        }
+        if !filter.include_forks {
+            sql.push_str(" AND m.is_fork = 0");
+        }
+        if let Some(ref agent) = filter.agent {
+            if !agent.trim().is_empty() && !agent.eq_ignore_ascii_case("all") {
+                sql.push_str(" AND LOWER(m.agent) = LOWER(?2)");
+            }
+        }
+        sql.push_str(" ORDER BY bm25(sessions_fts, 2.0, 3.0, 2.0, 2.5, 2.5, 1.0) ASC LIMIT 500");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let use_agent_param = filter
+            .agent
+            .as_deref()
+            .map(|a| !a.trim().is_empty() && !a.eq_ignore_ascii_case("all"))
+            .unwrap_or(false);
         let mut out = Vec::new();
-        for row in rows {
-            let hit = row?;
-            if matches_filter(&hit, filter) {
-                out.push(hit);
+        if use_agent_param {
+            let agent_val = filter.agent.as_deref().unwrap_or("");
+            let rows = stmt.query_map(params![fts_query, agent_val], |row| {
+                let raw_bm25: f64 = row.get(14)?;
+                let pos_score = (-raw_bm25).max(0.0);
+                row_to_search_hit(row, pos_score, Some(pos_score), None)
+            })?;
+            for row in rows {
+                let hit = row?;
+                if matches_filter(&hit, filter) {
+                    out.push(hit);
+                }
+            }
+        } else {
+            let rows = stmt.query_map(params![fts_query], |row| {
+                let raw_bm25: f64 = row.get(14)?;
+                let pos_score = (-raw_bm25).max(0.0);
+                row_to_search_hit(row, pos_score, Some(pos_score), None)
+            })?;
+            for row in rows {
+                let hit = row?;
+                if matches_filter(&hit, filter) {
+                    out.push(hit);
+                }
             }
         }
         Ok(out)

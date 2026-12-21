@@ -354,6 +354,18 @@ fn tool_definitions() -> Value {
     ])
 }
 
+fn reject_unknown_args(
+    args: &Map<String, Value>,
+    allowed: &[&str],
+) -> std::result::Result<(), (i64, String)> {
+    for k in args.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err((-32602, format!("Invalid params: unknown argument `{k}`")));
+        }
+    }
+    Ok(())
+}
+
 fn handle_tools_call(
     params: &Value,
     cfg: &McpServerConfig,
@@ -378,13 +390,34 @@ fn handle_tools_call(
     };
 
     match name {
-        "search_sessions" => tool_search_sessions(args, cfg),
-        "get_handoff" => tool_get_handoff(args, cfg),
-        "read_transcript_range" => tool_read_transcript_range(args),
-        "list_branches" => tool_list_branches(args),
-        "list_skills" => tool_list_skills(args, cfg),
-        "get_skill" => tool_get_skill(args, cfg),
-        "save_memory" => tool_save_memory(args),
+        "search_sessions" => {
+            reject_unknown_args(args, &["query", "agent", "cwd", "mode", "limit", "include_remote"])?;
+            tool_search_sessions(args, cfg)
+        }
+        "get_handoff" => {
+            reject_unknown_args(args, &["session_id", "target_agent", "target_cwd", "start_turn", "end_turn", "branch", "write_files"])?;
+            tool_get_handoff(args, cfg)
+        }
+        "read_transcript_range" => {
+            reject_unknown_args(args, &["session_id", "start_turn", "end_turn", "branch", "redact", "max_chars_per_turn"])?;
+            tool_read_transcript_range(args)
+        }
+        "list_branches" => {
+            reject_unknown_args(args, &["session_id"])?;
+            tool_list_branches(args)
+        }
+        "list_skills" => {
+            reject_unknown_args(args, &["kind", "query"])?;
+            tool_list_skills(args, cfg)
+        }
+        "get_skill" => {
+            reject_unknown_args(args, &["name"])?;
+            tool_get_skill(args, cfg)
+        }
+        "save_memory" => {
+            reject_unknown_args(args, &["session_id", "agent", "summary", "decisions", "lessons", "tags"])?;
+            tool_save_memory(args)
+        }
         other => Err((-32602, format!("Unknown tool: {other}"))),
     }
 }
@@ -1018,8 +1051,10 @@ fn tool_get_handoff(
         let handoff_path = out_dir.join("handoff.md");
         let latest_path = handoffs_dir().join("latest.md");
 
-        let transcript_md = render_indexed_transcript(&resolved.session, &sliced_msgs);
-        if let Err(e) = fs::write(&transcript_path, &transcript_md) {
+        let mut rstats = RedactionStats::default();
+        let raw_transcript_md = render_indexed_transcript(&resolved.session, &sliced_msgs);
+        let transcript_md = redact_text(&raw_transcript_md, &mut rstats);
+        if let Err(e) = crate::store::atomic_write_bytes(&transcript_path, transcript_md.as_bytes()) {
             return Err((-32603, format!("Failed to write transcript.md: {e}")));
         }
 
@@ -1029,10 +1064,10 @@ fn tool_get_handoff(
             md.push_str("## 3. PreHandoff Hook Output\n\n");
             md.push_str(&format!("- **Exit Code**: `{}`\n", hook_result.exit_code));
             if !hook_result.stdout.is_empty() {
-                md.push_str(&format!("```\n{}\n```\n", hook_result.stdout));
+                md.push_str(&format!("```\n{}\n```\n", redact_text(&hook_result.stdout, &mut rstats)));
             }
             if !hook_result.stderr.is_empty() {
-                md.push_str(&format!("Stderr:\n```\n{}\n```\n", hook_result.stderr));
+                md.push_str(&format!("Stderr:\n```\n{}\n```\n", redact_text(&hook_result.stderr, &mut rstats)));
             }
             md.push('\n');
         }
@@ -1043,7 +1078,7 @@ fn tool_get_handoff(
         md.push_str("## 4. Recent Conversation Tail\n\n");
         let tail_start = sliced_msgs.len().saturating_sub(6);
         for (idx, m) in sliced_msgs.iter().enumerate().skip(tail_start) {
-            let preview: String = m.text.trim().chars().take(420).collect();
+            let preview: String = redact_text(m.text.trim(), &mut rstats).chars().take(420).collect();
             md.push_str(&format!(
                 "- **Turn {} ({})**: {}\n",
                 start_turn + idx,
@@ -1061,15 +1096,17 @@ fn tool_get_handoff(
             transcript_path.display()
         ));
 
-        if let Err(e) = fs::write(&handoff_path, &md) {
+        md = redact_text(&md, &mut rstats);
+        if let Err(e) = crate::store::atomic_write_bytes(&handoff_path, md.as_bytes()) {
             return Err((-32603, format!("Failed to write handoff.md: {e}")));
         }
-        let _ = fs::write(&latest_path, &md);
+        let _ = crate::store::atomic_write_bytes(&latest_path, md.as_bytes());
     } else {
+        let mut rstats = RedactionStats::default();
         md.push_str("## 3. Recent Conversation Tail\n\n");
         let tail_start = sliced_msgs.len().saturating_sub(6);
         for (idx, m) in sliced_msgs.iter().enumerate().skip(tail_start) {
-            let preview: String = m.text.trim().chars().take(420).collect();
+            let preview: String = redact_text(m.text.trim(), &mut rstats).chars().take(420).collect();
             md.push_str(&format!(
                 "- **Turn {} ({})**: {}\n",
                 start_turn + idx,
@@ -1077,6 +1114,7 @@ fn tool_get_handoff(
                 preview.replace('\n', " ")
             ));
         }
+        md = redact_text(&md, &mut rstats);
     }
 
     Ok(tool_ok(

@@ -9,7 +9,7 @@
   <meta property="og:description" content="Every agent runs free. One home holds it all.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121110'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23F6F5F3' font-family='monospace' font-weight='700' font-size='13'%3Eagx%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261220j">
+  <link rel="stylesheet" href="./styles.css?v=20261221a">
 </head>
 <body>
   <header class="site-header" id="siteHeader">
@@ -93,8 +93,8 @@
       <div class="container">
         <div class="stats-grid">
           <div class="stat-card">
-            <div class="stat-num">11+</div>
-            <div class="stat-label" data-i18n="stat1">主流 Agent 开箱接入，TOML 任意扩展</div>
+            <div class="stat-num">9+</div>
+            <div class="stat-label" data-i18n="stat1">内置主流 Agent 适配器，TOML 任意扩展</div>
           </div>
           <div class="stat-card">
             <div class="stat-num">0</div>
@@ -120,7 +120,7 @@
           <p class="section-lede" data-i18n="relayLede">左侧聚合不同 Agent 的思考、记忆与历史，收束为一束纯粹的上下文；右侧按需中继分发给下一个 Agent 或另一台设备——不绑定厂商，也不割裂思路。</p>
         </div>
         <div class="relay-stage">
-          <img class="relay-img" src="./assets/dual-prism-relay.svg?v=20261220j" alt="Left prism converging seven agent color streams into a unified white beam at the center hub, then right prism relaying it cleanly into seven colors" width="1280" height="560" loading="lazy" decoding="async">
+          <img class="relay-img" src="./assets/dual-prism-relay.svg?v=20261221a" alt="Left prism converging seven agent color streams into a unified white beam at the center hub, then right prism relaying it cleanly into seven colors" width="1280" height="560" loading="lazy" decoding="async">
           <div class="relay-labels" aria-hidden="true">
             <span data-i18n="relayL">Claude · Codex · OpenCode · Cline · …</span>
             <span class="relay-center">agx · ~/.agx/</span>
@@ -182,7 +182,7 @@
             <div class="p-line"><span class="t-accent">→</span> agx.search_sessions({ query: "oauth refresh race" })</div>
             <div class="p-line t-muted">  hit: claude-code:cc-auth-fix (score 0.94, 14 turns)</div>
             <div class="p-divider"></div>
-            <div class="p-line"><span class="t-accent">→</span> agx.read_transcript_range({ id: "cc-auth-fix", turns: "9..11" })</div>
+            <div class="p-line"><span class="t-accent">→</span> agx.read_transcript_range({ session_id: "cc-auth-fix", start_turn: 9, end_turn: 11 })</div>
             <div class="p-line"><span class="t-ok">Turn 10:</span> Use tokio::sync::watch single-flight RefreshGuard&lt;T&gt; with 30s skew.</div>
             <div class="p-line t-muted">  loaded 3 redacted turns (420 tokens) instead of 180 KB raw log</div>
           </div>
@@ -241,7 +241,7 @@
 
           <div class="bento-tile">
             <h3 data-i18n="b4Title">脱敏 PR 思维链</h3>
-            <p data-i18n="b4Desc"><code>agx pr --turns 4..10 --copy</code> 一键生成干净的排查摘要附在 PR 里，讲清当初为什么这么改。</p>
+            <p data-i18n="b4Desc"><code>agx pr cc-auth-fix --turns 4..10 --copy</code> 一键生成干净的排查摘要附在 PR 里，讲清当初为什么这么改。</p>
           </div>
 
           <div class="bento-tile">
@@ -367,6 +367,6 @@
     </div>
   </footer>
 
-  <script src="./app.js?v=20261220j"></script>
+  <script src="./app.js?v=20261221a"></script>
 </body>
 </html>

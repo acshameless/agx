@@ -100,27 +100,12 @@ fn branch_dir(branch_id: &str) -> PathBuf {
 }
 
 fn atomic_write_json<T: Serialize>(path: &Path, val: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(val)?)?;
-    fs::rename(tmp, path)?;
-    Ok(())
+    let payload = serde_json::to_string_pretty(val)?;
+    crate::store::atomic_write_bytes(path, payload.as_bytes())
 }
 
 fn atomic_write_text(path: &Path, content: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("tmp");
-    let tmp = path.with_extension(format!("{ext}.tmp"));
-    fs::write(&tmp, content)?;
-    fs::rename(tmp, path)?;
-    Ok(())
+    crate::store::atomic_write_bytes(path, content.as_bytes())
 }
 
 pub fn list_branches(session_filter: Option<&str>) -> Result<Vec<ForkBranchMeta>> {

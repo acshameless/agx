@@ -189,6 +189,7 @@ pub fn init_pre_handoff_hook() -> Result<PathBuf> {
             hooks_dir.join("PreHandoff.ps1"),
             "# agx PreHandoff Compatibility Hook (PowerShell)\r\n\
              # Reads JSON context from stdin; stdout is embedded in handoff.md.\r\n\
+             [Console]::InputEncoding = [System.Text.Encoding]::UTF8\r\n\
              $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json\r\n\
              Write-Output \"PreHandoff checked target_cwd=$($payload.target_cwd) target_agent=$($payload.target_agent)\"\r\n",
         )
@@ -356,8 +357,9 @@ pub fn generate_handoff_pack_with_messages(
     let handoff_md_path = out_dir.join("handoff.md");
     let latest_md_path = handoffs_dir().join("latest.md");
 
-    let transcript_md = render_indexed_transcript(session, msgs);
-    fs::write(&transcript_md_path, &transcript_md)?;
+    let mut rstats = crate::redact::RedactionStats::default();
+    let transcript_md = crate::redact::redact_text(&render_indexed_transcript(session, msgs), &mut rstats);
+    crate::store::atomic_write_bytes(&transcript_md_path, transcript_md.as_bytes())?;
 
     let summary = if !session.summary.is_empty() {
         session.summary.clone()
@@ -439,8 +441,9 @@ pub fn generate_handoff_pack_with_messages(
         transcript_md_path.display()
     ));
 
-    fs::write(&handoff_md_path, &md)?;
-    fs::write(&latest_md_path, &md)?;
+    let safe_md = crate::redact::redact_text(&md, &mut rstats);
+    crate::store::atomic_write_bytes(&handoff_md_path, safe_md.as_bytes())?;
+    crate::store::atomic_write_bytes(&latest_md_path, safe_md.as_bytes())?;
 
     // Safe 2-line clipboard pointer (avoids headless YOLO mode & Windows 8191-char limit)
     let pointer_prompt = format!(
@@ -514,19 +517,64 @@ pub fn copy_to_clipboard(text: &str) -> Result<String> {
     Ok("Sent via OSC-52 clipboard".into())
 }
 
-fn build_cli_command(bin: &str, args: &[String]) -> Command {
+#[cfg(windows)]
+fn resolve_windows_executable(bin: &str) -> Option<PathBuf> {
+    let direct = Path::new(bin);
+    if direct.components().count() > 1 && direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    let path_var = std::env::var_os("PATH")?;
+    let exts = [".exe", ".cmd", ".bat"];
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if direct.extension().is_none() {
+            for ext in exts {
+                let with_ext = dir.join(format!("{bin}{ext}"));
+                if with_ext.is_file() {
+                    return Some(with_ext);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn build_cli_command(bin: &str, args: &[String]) -> Result<Command> {
     #[cfg(windows)]
     {
-        // npm-installed CLIs (claude, codex, cline, gemini, opencode) ship as .cmd shims on Windows.
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(bin).args(args);
-        cmd
+        if bin.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+            return Err(anyhow!("Invalid executable name"));
+        }
+        let resolved = resolve_windows_executable(bin).unwrap_or_else(|| PathBuf::from(bin));
+        let is_batch = resolved
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            .unwrap_or(false);
+        if is_batch {
+            for arg in args {
+                if arg
+                    .chars()
+                    .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n' | '\0'))
+                {
+                    return Err(anyhow!(
+                        "Refusing to pass shell metacharacter to Windows batch shim: {arg}"
+                    ));
+                }
+            }
+        }
+        let mut cmd = Command::new(resolved);
+        cmd.args(args);
+        Ok(cmd)
     }
     #[cfg(not(windows))]
     {
         let mut cmd = Command::new(bin);
         cmd.args(args);
-        cmd
+        Ok(cmd)
     }
 }
 
@@ -544,7 +592,7 @@ pub fn launch_handoff_interactive(pack: &HandoffPack) -> Result<()> {
     println!("[agx] Pointer prompt copied to clipboard — paste (Cmd+V / Ctrl+Shift+V) once {} opens:\n", adapter.display_name());
     println!("  {}\n", pack.pointer_prompt.replace('\n', "\n  "));
 
-    let mut cmd = build_cli_command(bin, args);
+    let mut cmd = build_cli_command(bin, args)?;
     if !pack.target_cwd.is_empty() && Path::new(&pack.target_cwd).is_dir() {
         cmd.current_dir(&pack.target_cwd);
     }
@@ -563,7 +611,7 @@ pub fn resume_local_session(session: &Session) -> Result<()> {
     let (bin, args) = parts
         .split_first()
         .ok_or_else(|| anyhow!("Empty resume command"))?;
-    let mut cmd = build_cli_command(bin, args);
+    let mut cmd = build_cli_command(bin, args)?;
     if !session.cwd.is_empty() && Path::new(&session.cwd).is_dir() {
         cmd.current_dir(&session.cwd);
     }

@@ -489,10 +489,13 @@ fn resolve_session_and_messages(
         }
     }
 
-    // 3. Direct read-only parse of transcript_path if file exists outside standard scan layout
+    // 3. Direct read-only parse of transcript_path if regular non-symlink file exists
     if let Some(ref tp) = event.transcript_path {
         let tp_path = Path::new(tp);
-        if tp_path.is_file() {
+        let is_safe_file = fs::symlink_metadata(tp_path)
+            .map(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+            .unwrap_or(false);
+        if is_safe_file {
             let sid = if !event.session_id.is_empty() {
                 event.session_id.clone()
             } else {

@@ -30,6 +30,39 @@ fn check_mcp_file(path: &Path, needle: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn parse_deadletter_count(hook_status_text: &str) -> usize {
+    for line in hook_status_text.lines() {
+        let low = line.trim().to_ascii_lowercase();
+        if let Some(rest) = low.strip_prefix("deadletter:") {
+            if let Ok(n) = rest.trim().parse::<usize>() {
+                return n;
+            }
+        }
+    }
+    0
+}
+
+fn compact_hook_summary(hook_status_text: &str) -> String {
+    let mut parts = Vec::new();
+    for line in hook_status_text.lines() {
+        let t = line.trim();
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("queued events:")
+            || low.starts_with("deadletter:")
+            || low.starts_with("worker active:")
+        {
+            if let Some((k, v)) = t.split_once(':') {
+                parts.push(format!("{}: {}", k.trim(), v.trim()));
+            }
+        }
+    }
+    if parts.is_empty() {
+        "hooks ready".to_string()
+    } else {
+        parts.join(" | ")
+    }
+}
+
 pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
     let cfg = load_config();
     let home_dir = agx_dir();
@@ -104,16 +137,20 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
         ),
     });
 
-    // 4. MCP registration check across mainstream agents
+    // 4. MCP registration check across all 11 mainstream agents wired by `agx init`
     if let Some(user_home) = dirs::home_dir() {
         let mcp_targets = [
             ("claude-code", user_home.join(".claude.json"), "\"agx\""),
             ("codex", user_home.join(".codex/config.toml"), "[mcp_servers.agx]"),
+            ("cline", user_home.join(".cline/data/settings/cline_mcp_settings.json"), "\"agx\""),
             ("gemini", user_home.join(".gemini/settings.json"), "\"agx\""),
             ("antigravity", user_home.join(".gemini/antigravity/mcp_config.json"), "\"agx\""),
             ("opencode", user_home.join(".config/opencode/opencode.json"), "\"agx\""),
+            ("reasonix", user_home.join(".reasonix/config.toml"), "[mcp_servers.agx]"),
+            ("hermes", user_home.join(".hermes/config.yaml"), "agx:"),
             ("kiro", user_home.join(".kiro/settings/mcp.json"), "\"agx\""),
             ("cursor", user_home.join(".cursor/mcp.json"), "\"agx\""),
+            ("windsurf", user_home.join(".codeium/windsurf/mcp_config.json"), "\"agx\""),
         ];
         let wired: Vec<&str> = mcp_targets
             .iter()
@@ -126,28 +163,18 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
             detail: if wired.is_empty() {
                 "no agent MCP configs wired yet (run `agx init`)".into()
             } else {
-                format!("wired agents: {}", wired.join(", "))
+                format!("wired agents ({}): {}", wired.len(), wired.join(", "))
             },
         });
     }
 
     // 5. Hook queue & deadletter health
     if let Ok(hs) = hook_status(&cfg) {
-        let summary = hs
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join(" | ");
+        let deadletter = parse_deadletter_count(&hs);
         checks.push(DoctorCheck {
             category: "hooks".into(),
-            status: if summary.contains("deadletter: 0") || !summary.contains("deadletter") {
-                "ok"
-            } else {
-                "warn"
-            }
-            .into(),
-            detail: summary,
+            status: if deadletter > 0 { "warn" } else { "ok" }.into(),
+            detail: compact_hook_summary(&hs),
         });
     }
 
@@ -165,11 +192,14 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
         ),
     });
 
-    // 7. Distiller model status
-    let distill_status = if cfg.distiller.mode.eq_ignore_ascii_case("http")
-        && !cfg.distiller.endpoint.is_empty()
-    {
-        ("ok", format!("{} ({})", cfg.distiller.model, cfg.distiller.endpoint))
+    // 7. Distiller model status (recognizes openai / ollama / http presets)
+    let mode = cfg.distiller.mode.trim().to_ascii_lowercase();
+    let distiller_active = !mode.is_empty() && mode != "offline" && !cfg.distiller.endpoint.trim().is_empty();
+    let distill_status = if distiller_active {
+        (
+            "ok",
+            format!("{} / {} ({})", mode, cfg.distiller.model, cfg.distiller.endpoint),
+        )
     } else {
         (
             "info",
@@ -196,4 +226,21 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
         backend,
         checks,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_deadletter_count_case_insensitively() {
+        let sample = "Queue Dir: /tmp/q\nQueued Events:   2\nDeadletter:      3\nWorker Active:   false\n";
+        assert_eq!(parse_deadletter_count(sample), 3);
+        assert_eq!(
+            compact_hook_summary(sample),
+            "Queued Events: 2 | Deadletter: 3 | Worker Active: false"
+        );
+        let zero = "Queued Events: 0\nDeadletter:      0\nWorker Active: false\n";
+        assert_eq!(parse_deadletter_count(zero), 0);
+    }
 }

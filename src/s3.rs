@@ -451,3 +451,18 @@ fn xml_unescape(s: &str) -> String {
         .replace("&apos;", "'")
         .replace("&amp;", "&")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s3_encoding_and_xml_unescape_work() {
+        assert_eq!(uri_encode_path("hosts/mac studio/a+b.json"), "/hosts/mac%20studio/a%2Bb.json");
+        assert_eq!(
+            build_canonical_query(&[("prefix", "hosts/a b/"), ("list-type", "2")]),
+            "list-type=2&prefix=hosts%2Fa%20b%2F"
+        );
+        assert_eq!(xml_unescape("a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;"), "a&b<c>\"d\"'e'");
+    }
+}

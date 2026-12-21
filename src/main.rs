@@ -315,7 +315,7 @@ enum Commands {
         format: String,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long)]
+        #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
     /// Export a session (or --turns range) as schema-validated canonical JSON or Markdown
@@ -326,14 +326,14 @@ enum Commands {
         /// canonical | markdown
         #[arg(long, default_value = "canonical")]
         format: String,
-        #[arg(long)]
+        #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
     /// Print the Open Agent Session JSON Schema v1 (Draft 2020-12)
     Schema,
     /// Auto-detect installed agents and register agx MCP Server + lifecycle hooks (backup-first, non-destructive)
     Init {
-        /// Restrict setup to a single agent (claude-code | codex | cline | kiro | gemini)
+        /// Restrict setup to a single agent (e.g. claude-code, codex, opencode, cline, gemini, kiro, cursor, windsurf)
         #[arg(long)]
         agent: Option<String>,
         /// Preview planned configuration changes without modifying any files

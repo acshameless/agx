@@ -67,6 +67,8 @@ pub struct SharedSessionMeta {
     #[serde(default)]
     pub lessons: Vec<String>,
     #[serde(default)]
+    pub turn_summaries: Vec<String>,
+    #[serde(default)]
     pub encrypted: bool,
     #[serde(default)]
     pub encrypted_meta: Option<EncryptedEnvelope>,
@@ -96,6 +98,8 @@ pub struct EncryptedMetaPayload {
     pub decisions: Vec<String>,
     #[serde(default)]
     pub lessons: Vec<String>,
+    #[serde(default)]
+    pub turn_summaries: Vec<String>,
     #[serde(default)]
     pub turn_range: Option<[usize; 2]>,
 }
@@ -647,10 +651,40 @@ fn stage_shared_sessions(
         let target_dir = sessions_dir.join(&slug);
         fs::create_dir_all(&target_dir)?;
 
-        let fp = s
+        let mut fp = s
             .env_fingerprint
             .clone()
             .unwrap_or_else(|| collect_env_fingerprint(host_id, &s.agent, &s.cwd));
+        let turn_summaries: Vec<String> = store
+            .get(&skey)
+            .map(|c| {
+                if cfg.redact_secrets {
+                    c.turn_summaries
+                        .iter()
+                        .map(|t| redact_text(t, &mut stats))
+                        .collect()
+                } else {
+                    c.turn_summaries.clone()
+                }
+            })
+            .unwrap_or_default();
+
+        // Skip re-encrypting & re-staging unchanged E2EE sessions to avoid Git/S3 churn
+        if let Some(cached_meta) = store.get(&skey) {
+            let enc_path = target_dir.join("messages.agxenc");
+            let meta_path = target_dir.join("meta.json");
+            if e2ee_passphrase.is_some()
+                && cached_meta.encrypted
+                && (cached_meta.synced_mtime - s.mtime).abs() < 0.001
+                && enc_path.is_file()
+                && meta_path.is_file()
+                && turn_range == cached_meta.shared_turn_range
+            {
+                report.pushed_count += 1;
+                pushed_keys.push((skey, s.mtime));
+                continue;
+            }
+        }
 
         // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext
         let meta = if let Some(passphrase) = e2ee_passphrase.as_deref() {
@@ -673,6 +707,7 @@ fn stage_shared_sessions(
                 lineage: s.lineage.clone(),
                 decisions,
                 lessons,
+                turn_summaries,
                 turn_range,
             };
             let encrypted_meta = encrypt_json(&meta_payload, passphrase, &meta_aad)?;
@@ -698,10 +733,22 @@ fn stage_shared_sessions(
                 turn_range: None,
                 decisions: Vec::new(),
                 lessons: Vec::new(),
+                turn_summaries: Vec::new(),
                 encrypted: true,
                 encrypted_meta: Some(encrypted_meta),
             }
         } else {
+            if cfg.redact_secrets {
+                fp.cwd_display = redact_text(&fp.cwd_display, &mut stats);
+                fp.git.branch = redact_text(&fp.git.branch, &mut stats);
+                fp.git.repo_anchor = redact_text(&fp.git.repo_anchor, &mut stats);
+                fp.git.dirty_files = fp
+                    .git
+                    .dirty_files
+                    .iter()
+                    .map(|f| redact_text(f, &mut stats))
+                    .collect();
+            }
             atomic_write(&target_dir.join(plain_msg_filename), &sanitized)?;
             cleanup_stale_message_files(&target_dir, plain_msg_filename);
 
@@ -738,6 +785,7 @@ fn stage_shared_sessions(
                 turn_range,
                 decisions,
                 lessons,
+                turn_summaries,
                 encrypted: false,
                 encrypted_meta: None,
             }
@@ -936,15 +984,10 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         remote_keys_set.insert(rel.to_string());
         let bytes = client.get_object(full_key)?;
         let local_path = cache_root.join(rel);
-        if let Some(parent) = local_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = local_path.with_extension("s3tmp");
-        fs::write(&tmp, &bytes)?;
-        fs::rename(&tmp, &local_path)?;
+        crate::store::atomic_write_bytes(&local_path, &bytes)?;
     }
 
-    // Prune stale cached remote session directories that no longer exist in S3
+    // Prune stale cached remote session directories and obsolete message files (e.g. plaintext after E2EE switch)
     if let Ok(host_entries) = fs::read_dir(&hosts_root) {
         for h_entry in host_entries.flatten() {
             let h_name = h_entry.file_name().to_string_lossy().to_string();
@@ -958,6 +1001,14 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
                     let meta_rel = format!("hosts/{h_name}/sessions/{slug}/meta.json");
                     if !remote_keys_set.contains(&meta_rel) {
                         let _ = fs::remove_dir_all(s_entry.path());
+                    } else if let Ok(f_entries) = fs::read_dir(s_entry.path()) {
+                        for fe in f_entries.flatten() {
+                            let fname = fe.file_name().to_string_lossy().to_string();
+                            let file_rel = format!("hosts/{h_name}/sessions/{slug}/{fname}");
+                            if !remote_keys_set.contains(&file_rel) {
+                                let _ = fs::remove_file(fe.path());
+                            }
+                        }
                     }
                 }
             }
@@ -1368,7 +1419,7 @@ pub fn load_remote_shared_sessions_from(
                 None
             };
 
-            let mut session = if meta.encrypted {
+            let (mut session, remote_decisions, remote_lessons, remote_turns) = if meta.encrypted {
                 let pass_opt = cached_passphrase
                     .get_or_insert_with(|| resolve_passphrase(&cfg.e2ee, None).ok())
                     .as_deref();
@@ -1383,7 +1434,7 @@ pub fn load_remote_shared_sessions_from(
                 };
 
                 if let Some(p) = decrypted_payload {
-                    Session {
+                    let s = Session {
                         id: meta.id.clone(),
                         agent: meta.agent.clone(),
                         host: meta.host.clone(),
@@ -1404,9 +1455,10 @@ pub fn load_remote_shared_sessions_from(
                         used_tools: p.used_tools,
                         env_fingerprint: p.env_fingerprint,
                         lineage: p.lineage,
-                    }
+                    };
+                    (s, p.decisions, p.lessons, p.turn_summaries)
                 } else {
-                    Session {
+                    let s = Session {
                         id: meta.id.clone(),
                         agent: meta.agent.clone(),
                         host: meta.host.clone(),
@@ -1427,10 +1479,11 @@ pub fn load_remote_shared_sessions_from(
                         used_tools: Vec::new(),
                         env_fingerprint: None,
                         lineage: None,
-                    }
+                    };
+                    (s, Vec::new(), Vec::new(), Vec::new())
                 }
             } else {
-                Session {
+                let s = Session {
                     id: meta.id.clone(),
                     agent: meta.agent.clone(),
                     host: meta.host.clone(),
@@ -1451,10 +1504,41 @@ pub fn load_remote_shared_sessions_from(
                     used_tools: meta.used_tools,
                     env_fingerprint: meta.env_fingerprint,
                     lineage: meta.lineage,
-                }
+                };
+                (s, meta.decisions, meta.lessons, meta.turn_summaries)
             };
 
             let k = store_key(&session.host, &session.agent, &session.id, true);
+            if !meta.encrypted
+                && session.status != "locked"
+                && (!remote_decisions.is_empty()
+                    || !remote_lessons.is_empty()
+                    || !remote_turns.is_empty())
+            {
+                let needs_cache = store
+                    .get(&k)
+                    .map(|c| {
+                        (c.decisions.is_empty() && !remote_decisions.is_empty())
+                            || (c.lessons.is_empty() && !remote_lessons.is_empty())
+                            || (c.turn_summaries.is_empty() && !remote_turns.is_empty())
+                    })
+                    .unwrap_or(true);
+                if needs_cache {
+                    let k_clone = k.clone();
+                    let _ = update_store(|st| {
+                        let e = st.entry(k_clone).or_default();
+                        if e.decisions.is_empty() {
+                            e.decisions = remote_decisions;
+                        }
+                        if e.lessons.is_empty() {
+                            e.lessons = remote_lessons;
+                        }
+                        if e.turn_summaries.is_empty() {
+                            e.turn_summaries = remote_turns;
+                        }
+                    });
+                }
+            }
             if let Some(c) = store.get(&k) {
                 if session.status != "locked" {
                     if !c.summary.is_empty() {

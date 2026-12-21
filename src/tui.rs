@@ -1193,11 +1193,12 @@ impl TuiApp {
                                     }
                                 }
                                 self.rebuild_dirs();
+                                let backend = self.cfg.active_backend();
                                 self.set_status(
                                     if next_shared {
-                                        "Marked SHARED (run :push to sync to GitHub)"
+                                        format!("Marked SHARED (run :push to sync via {backend})")
                                     } else {
-                                        "Unmarked share (run :push to remove from sync-repo)"
+                                        format!("Unmarked share (run :push to prune from {backend})")
                                     },
                                     false,
                                 );
