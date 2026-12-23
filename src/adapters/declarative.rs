@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum CustomAdapterSpec {
     Declarative(DeclarativeSpec),
@@ -132,10 +133,10 @@ fn is_valid_adapter_id(id: &str) -> bool {
 }
 
 fn load_adapter_file(path: &Path) -> Result<Box<dyn AgentAdapter>> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    let spec: CustomAdapterSpec = toml::from_str(&raw)
-        .with_context(|| format!("invalid TOML in {}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let spec: CustomAdapterSpec =
+        toml::from_str(&raw).with_context(|| format!("invalid TOML in {}", path.display()))?;
     match spec {
         CustomAdapterSpec::Declarative(mut dec) => {
             dec.id = dec.id.trim().to_string();
@@ -186,10 +187,7 @@ fn load_adapter_file(path: &Path) -> Result<Box<dyn AgentAdapter>> {
                 return Err(anyhow!("plugin adapter `{}` has empty `command`", plug.id));
             }
             if !executable_exists(&plug.command[0]) {
-                return Err(anyhow!(
-                    "plugin executable `{}` not found",
-                    plug.command[0]
-                ));
+                return Err(anyhow!("plugin executable `{}` not found", plug.command[0]));
             }
             Ok(Box::new(PluginAdapter::new(plug)))
         }
@@ -333,10 +331,7 @@ impl DeclarativeAdapter {
             }
         }
         if let Some(ref pattern) = self.spec.filename_glob {
-            let fname = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if !glob_match(pattern, fname) {
                 return false;
             }
@@ -405,11 +400,7 @@ impl DeclarativeAdapter {
             }
             "json_object" => {
                 let val: Value = serde_json::from_str(raw)?;
-                let ptr = self
-                    .spec
-                    .messages_pointer
-                    .as_deref()
-                    .unwrap_or("/messages");
+                let ptr = self.spec.messages_pointer.as_deref().unwrap_or("/messages");
                 let arr = extract_pointer(&val, ptr)
                     .or_else(|| val.get("messages"))
                     .or_else(|| val.get("history"))
@@ -453,7 +444,11 @@ impl DeclarativeAdapter {
         }
     }
 
-    fn parse_sqlite_messages(&self, db_path: &Path, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+    fn parse_sqlite_messages(
+        &self,
+        db_path: &Path,
+        session_id: &str,
+    ) -> Result<Vec<NormalizedMessage>> {
         let conn = open_sqlite_readonly(db_path)?;
         let msg_sql = self
             .spec
@@ -545,7 +540,9 @@ impl DeclarativeAdapter {
             if !include_noise && is_noise_cwd(&cwd) {
                 continue;
             }
-            let msgs = self.parse_sqlite_messages(db_path, &sid).unwrap_or_default();
+            let msgs = self
+                .parse_sqlite_messages(db_path, &sid)
+                .unwrap_or_default();
             let raw_title = if !title.trim().is_empty() {
                 title
             } else {
@@ -663,14 +660,12 @@ impl AgentAdapter for DeclarativeAdapter {
                         }
                     }
                     if title.is_empty() {
-                        if let Some(t) = extract_str_ptr(&val, self.spec.title_pointer.as_deref())
-                        {
+                        if let Some(t) = extract_str_ptr(&val, self.spec.title_pointer.as_deref()) {
                             title = t;
                         }
                     }
                     if model.is_empty() {
-                        if let Some(m) = extract_str_ptr(&val, self.spec.model_pointer.as_deref())
-                        {
+                        if let Some(m) = extract_str_ptr(&val, self.spec.model_pointer.as_deref()) {
                             model = m;
                         }
                     }
@@ -730,7 +725,11 @@ impl AgentAdapter for DeclarativeAdapter {
         self.parse_messages_for_id(path, "")
     }
 
-    fn parse_messages_for_id(&self, path: &Path, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+    fn parse_messages_for_id(
+        &self,
+        path: &Path,
+        session_id: &str,
+    ) -> Result<Vec<NormalizedMessage>> {
         if self.spec.format == "sqlite" {
             let path_str = path.to_string_lossy();
             if let Some((db_part, frag_sid)) = path_str.rsplit_once('#') {
@@ -845,7 +844,10 @@ impl AgentAdapter for PluginAdapter {
         let stdout = match self.run_command(&["discover"]) {
             Ok(s) => s,
             Err(err) => {
-                eprintln!("[agx] warning: plugin `{}` discover failed: {err}", self.spec.id);
+                eprintln!(
+                    "[agx] warning: plugin `{}` discover failed: {err}",
+                    self.spec.id
+                );
                 return Ok(Vec::new());
             }
         };
@@ -1109,22 +1111,23 @@ fn parse_markdown_transcript(raw: &str) -> Vec<NormalizedMessage> {
     let mut in_fence = false;
     let mut aider_user_block = false;
 
-    let flush = |role: &mut Option<String>, lines: &mut Vec<String>, out: &mut Vec<NormalizedMessage>| {
-        if let Some(r) = role.take() {
-            let text = lines.join("\n").trim().to_string();
-            lines.clear();
-            if !text.is_empty() {
-                out.push(NormalizedMessage {
-                    role: r,
-                    mode: None,
-                    text,
-                    tools: Vec::new(),
-                });
+    let flush =
+        |role: &mut Option<String>, lines: &mut Vec<String>, out: &mut Vec<NormalizedMessage>| {
+            if let Some(r) = role.take() {
+                let text = lines.join("\n").trim().to_string();
+                lines.clear();
+                if !text.is_empty() {
+                    out.push(NormalizedMessage {
+                        role: r,
+                        mode: None,
+                        text,
+                        tools: Vec::new(),
+                    });
+                }
+            } else {
+                lines.clear();
             }
-        } else {
-            lines.clear();
-        }
-    };
+        };
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -1141,7 +1144,10 @@ fn parse_markdown_transcript(raw: &str) -> Vec<NormalizedMessage> {
 
         if !in_fence {
             // Aider session separator header
-            if trimmed.to_ascii_lowercase().starts_with("# aider chat started at") {
+            if trimmed
+                .to_ascii_lowercase()
+                .starts_with("# aider chat started at")
+            {
                 flush(&mut cur_role, &mut cur_lines, &mut out);
                 aider_user_block = false;
                 continue;
@@ -1354,7 +1360,9 @@ format = "markdown"
 
             let ro_conn = open_sqlite_readonly(&wal_db).unwrap();
             let title: String = ro_conn
-                .query_row("SELECT title FROM sessions WHERE id = 'wal-1'", [], |r| r.get(0))
+                .query_row("SELECT title FROM sessions WHERE id = 'wal-1'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             assert_eq!(title, "WAL RO test");
 
@@ -1378,13 +1386,22 @@ format = "markdown"
     #[test]
     fn test_reference_adapter_tomls_parse_cleanly() {
         for (name, content) in [
-            ("cursor.toml", include_str!("../../docs/adapters/cursor.toml")),
-            ("windsurf.toml", include_str!("../../docs/adapters/windsurf.toml")),
+            (
+                "cursor.toml",
+                include_str!("../../docs/adapters/cursor.toml"),
+            ),
+            (
+                "windsurf.toml",
+                include_str!("../../docs/adapters/windsurf.toml"),
+            ),
             ("aider.toml", include_str!("../../docs/adapters/aider.toml")),
-            ("opencode.toml", include_str!("../../docs/adapters/opencode.toml")),
+            (
+                "opencode.toml",
+                include_str!("../../docs/adapters/opencode.toml"),
+            ),
         ] {
-            let parsed: CustomAdapterSpec = toml::from_str(content)
-                .unwrap_or_else(|e| panic!("failed to parse {name}: {e}"));
+            let parsed: CustomAdapterSpec =
+                toml::from_str(content).unwrap_or_else(|e| panic!("failed to parse {name}: {e}"));
             match parsed {
                 CustomAdapterSpec::Declarative(d) => assert!(!d.id.is_empty(), "{name} id empty"),
                 CustomAdapterSpec::Plugin(_) => panic!("expected declarative in {name}"),
@@ -1457,7 +1474,10 @@ messages_pointer = "/messages"
         assert_eq!(codex.display_name(), "Codex"); // built-in took precedence
 
         let discovered = crate::adapters::discover_all_sessions("host-1", true, false);
-        let ws = discovered.iter().find(|s| s.agent == "windsurf-unit").unwrap();
+        let ws = discovered
+            .iter()
+            .find(|s| s.agent == "windsurf-unit")
+            .unwrap();
         assert_eq!(ws.id, "ws-1");
         let msgs = crate::adapters::parse_messages_for_session(ws);
         assert_eq!(msgs.len(), 2);

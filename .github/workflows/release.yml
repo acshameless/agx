@@ -7,15 +7,69 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release version tag (e.g. v0.0.6)'
+        description: 'Release version tag (e.g. v0.0.7)'
         required: true
-        default: 'v0.0.6'
+        default: 'v0.0.7'
 
 permissions:
   contents: read
 
 jobs:
+  gate:
+    timeout-minutes: 20
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag to exact commit SHA and verify Cargo.toml
+        id: resolve
+        shell: bash
+        env:
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG_NAME"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          SHA=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          git checkout --detach "$SHA"
+          PKG_VER=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          if [[ "$TAG" != "v${PKG_VER}" ]]; then
+            echo "Release tag ($TAG) does not match Cargo.toml version (v${PKG_VER})" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Format gate
+        run: cargo fmt --all -- --check
+
+      - name: Clippy gate
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test gate
+        run: cargo test --all-targets --locked
+
   build:
+    needs: gate
+    timeout-minutes: 25
     strategy:
       matrix:
         include:
@@ -34,27 +88,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout repository
+      - name: Checkout resolved commit SHA
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref }}
-
-      - name: Verify release tag matches Cargo.toml version
-        shell: bash
-        env:
-          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            TAG="$INPUT_TAG_NAME"
-          else
-            TAG="${GITHUB_REF#refs/tags/}"
-          fi
-          PKG_VER=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
-          if [[ "$TAG" != "v${PKG_VER}" ]]; then
-            echo "Release tag ($TAG) does not match Cargo.toml version (v${PKG_VER})" >&2
-            exit 1
-          fi
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -62,10 +99,10 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Run full test suite
-        run: cargo test
+        run: cargo test --all-targets --locked
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Smoke Test Binary (Unix)
         if: runner.os != 'Windows'
@@ -98,7 +135,8 @@ jobs:
           path: dist/${{ matrix.artifact_name }}
 
   release:
-    needs: build
+    needs: [gate, build]
+    timeout-minutes: 10
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -115,27 +153,11 @@ jobs:
           sha256sum agx-* > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Determine Release Tag
-        id: tag
-        env:
-          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            TAG="$INPUT_TAG_NAME"
-          else
-            TAG="${GITHUB_REF#refs/tags/}"
-          fi
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
-            echo "Invalid release tag: $TAG" >&2
-            exit 1
-          fi
-          echo "name=$TAG" >> "$GITHUB_OUTPUT"
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: agx ${{ steps.tag.outputs.name }}
+          tag_name: ${{ needs.gate.outputs.tag }}
+          target_commitish: ${{ needs.gate.outputs.sha }}
+          name: agx ${{ needs.gate.outputs.tag }}
           generate_release_notes: true
           files: release-assets/*

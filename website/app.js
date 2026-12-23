@@ -223,7 +223,7 @@ const SEARCH_QUERIES = [
     q: "oauth refresh race",
     meta: "BM25 + Vector · 14ms",
     hits: [
-      { agent: "claude", cls: "t-claude", id: "cc-auth-fix", score: "0.94", turns: "9..11", text: "Single-flight RefreshGuard<T> using tokio::sync::watch with 30s skew." },
+      { agent: "claude", cls: "t-claude", id: "cc-auth-fix", score: "0.94", turns: "9..11", text: "Single-flight RefreshGuard&lt;T&gt; using tokio::sync::watch with 30s skew." },
       { agent: "codex", cls: "t-ok", id: "cx-jwt-test", score: "0.78", turns: "4..6", text: "50-request concurrency test verifying single upstream token refresh." }
     ]
   },
@@ -291,7 +291,7 @@ agx init && agx`,
   windows: `# Windows (PowerShell)
 Invoke-WebRequest -Uri "https://github.com/acshameless/agx/releases/latest/download/agx-windows-amd64.exe" -OutFile "$HOME\\agx.exe"
 & "$HOME\\agx.exe" init`,
-  source: `# Build from source (Rust 1.80+)
+  source: `# Build from source (Rust 1.88+)
 git clone https://github.com/acshameless/agx.git
 cd agx && cargo install --path .
 agx init && agx`

@@ -98,10 +98,7 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("agx");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("agx");
     let tmp = path.with_extension(format!("{ext}.{}.{}.tmp", std::process::id(), nanos));
     {
         let mut opts = OpenOptions::new();
@@ -222,7 +219,8 @@ where
     F: FnOnce(&mut SummaryStore),
 {
     let lock_path = summaries_lock_path();
-    let _guard = acquire_advisory_lock(&lock_path, Duration::from_secs(30), Duration::from_secs(15))?;
+    let _guard =
+        acquire_advisory_lock(&lock_path, Duration::from_secs(30), Duration::from_secs(15))?;
     let mut store = load_store_checked()?;
     f(&mut store);
     save_store(&store)
@@ -244,7 +242,7 @@ pub fn is_pid_alive(pid: u32) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        return Path::new(&format!("/proc/{pid}")).exists();
+        Path::new(&format!("/proc/{pid}")).exists()
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {

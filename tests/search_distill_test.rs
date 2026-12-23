@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_update)]
 use agx::adapters::{discover_all_sessions, parse_messages_for_session};
 use agx::config::{distilled_dir, index_db_path, save_config, AgxConfig};
 use agx::distill::{
@@ -270,12 +271,24 @@ fn test_offline_hybrid_search_filters_and_readonly_native_dirs() {
 
     let inserted = ensure_populated_from_discovered(&idx, &cfg.host_name).unwrap();
     assert_eq!(inserted, 5, "expected all 5 native agent fixtures indexed");
-    assert!(index_db_path().is_file(), "index.db must reside under ~/.agx/");
+    assert!(
+        index_db_path().is_file(),
+        "index.db must reside under ~/.agx/"
+    );
 
     // Second lazy call is a no-op once populated; incremental sync skips unchanged docs
-    assert_eq!(ensure_populated_from_discovered(&idx, &cfg.host_name).unwrap(), 0);
-    assert_eq!(index_discovered_sessions(&idx, &cfg.host_name, true, false).unwrap(), 0);
-    assert_eq!(index_discovered_sessions(&idx, &cfg.host_name, true, true).unwrap(), 5);
+    assert_eq!(
+        ensure_populated_from_discovered(&idx, &cfg.host_name).unwrap(),
+        0
+    );
+    assert_eq!(
+        index_discovered_sessions(&idx, &cfg.host_name, true, false).unwrap(),
+        0
+    );
+    assert_eq!(
+        index_discovered_sessions(&idx, &cfg.host_name, true, true).unwrap(),
+        5
+    );
 
     // 2. Offline BM25 full-text search (including FTS5 punctuation / boolean operators)
     let bm25_hits = idx
@@ -407,7 +420,9 @@ fn test_offline_hybrid_search_filters_and_readonly_native_dirs() {
         )
         .unwrap();
     assert!(codex_only.iter().all(|h| h.agent == "codex"));
-    assert!(codex_only.iter().any(|h| h.id == "cc-oauth-outage__alt-jwt"));
+    assert!(codex_only
+        .iter()
+        .any(|h| h.id == "cc-oauth-outage__alt-jwt"));
     assert!(!codex_only.iter().any(|h| h.id == "cc-oauth-outage"));
 
     // Filter: cwd prefix + include_remote=false + include_forks=false
@@ -593,9 +608,18 @@ fn test_single_and_multi_session_distillation_skill_runbook_and_yaml_safety() {
     assert_eq!(knowledge.sources.len(), 3);
     assert!(knowledge.decisions.len() >= 2);
     assert!(knowledge.lessons.len() >= 2);
-    assert!(knowledge.steps.iter().any(|s| s.contains("cargo test oauth_refresh")));
-    assert!(knowledge.steps.iter().any(|s| s.contains("docker compose build")));
-    assert!(knowledge.steps.iter().any(|s| s.contains("sqlite3 index.db")));
+    assert!(knowledge
+        .steps
+        .iter()
+        .any(|s| s.contains("cargo test oauth_refresh")));
+    assert!(knowledge
+        .steps
+        .iter()
+        .any(|s| s.contains("docker compose build")));
+    assert!(knowledge
+        .steps
+        .iter()
+        .any(|s| s.contains("sqlite3 index.db")));
 
     let skill_md = format_skill_md(&knowledge);
     let skill_lines: Vec<&str> = skill_md.lines().collect();

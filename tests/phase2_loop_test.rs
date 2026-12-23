@@ -41,7 +41,8 @@ fn test_init_auto_detect_backup_idempotent_and_readonly_sessions() {
 
     fs::write(
         home.join(".claude.json"),
-        serde_json::json!({"mcpServers": {"existing": {"command": "npx", "args": ["foo"]}}}).to_string(),
+        serde_json::json!({"mcpServers": {"existing": {"command": "npx", "args": ["foo"]}}})
+            .to_string(),
     )
     .unwrap();
     fs::write(home.join(".codex/config.toml"), "model = \"gpt-5-codex\"\n").unwrap();
@@ -66,26 +67,48 @@ fn test_init_auto_detect_backup_idempotent_and_readonly_sessions() {
         ..Default::default()
     })
     .unwrap();
-    assert!(applied.actions.iter().any(|a| a.agent == "claude-code" && a.component == "mcp" && a.status == "configured"));
-    assert!(applied.actions.iter().any(|a| a.agent == "claude-code" && a.component == "hook" && a.status == "configured"));
-    assert!(applied.actions.iter().any(|a| a.agent == "codex" && a.component == "mcp" && a.status == "configured"));
-    assert!(applied.actions.iter().any(|a| a.agent == "codex" && a.component == "hook" && a.status == "configured"));
-    assert!(applied.actions.iter().any(|a| a.agent == "cline" && a.component == "hook" && a.status == "configured"));
+    assert!(applied
+        .actions
+        .iter()
+        .any(|a| a.agent == "claude-code" && a.component == "mcp" && a.status == "configured"));
+    assert!(applied
+        .actions
+        .iter()
+        .any(|a| a.agent == "claude-code" && a.component == "hook" && a.status == "configured"));
+    assert!(applied
+        .actions
+        .iter()
+        .any(|a| a.agent == "codex" && a.component == "mcp" && a.status == "configured"));
+    assert!(applied
+        .actions
+        .iter()
+        .any(|a| a.agent == "codex" && a.component == "hook" && a.status == "configured"));
+    assert!(applied
+        .actions
+        .iter()
+        .any(|a| a.agent == "cline" && a.component == "hook" && a.status == "configured"));
 
     // Verify backup created and existing MCP server preserved
     assert!(home.join(".claude.json.agx.bak").is_file());
-    let claude_json: Value = serde_json::from_str(&fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+    let claude_json: Value =
+        serde_json::from_str(&fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
     assert!(claude_json.pointer("/mcpServers/existing").is_some());
     assert_eq!(
-        claude_json.pointer("/mcpServers/agx/command").and_then(|v| v.as_str()),
+        claude_json
+            .pointer("/mcpServers/agx/command")
+            .and_then(|v| v.as_str()),
         Some("/usr/local/bin/agx")
     );
 
     // Verify Codex config.toml parses as valid TOML
     let codex_toml_raw = fs::read_to_string(home.join(".codex/config.toml")).unwrap();
-    let parsed_toml: toml::Value = toml::from_str(&codex_toml_raw).expect("Codex config.toml must remain valid TOML");
+    let parsed_toml: toml::Value =
+        toml::from_str(&codex_toml_raw).expect("Codex config.toml must remain valid TOML");
     assert!(parsed_toml.get("notify").is_some());
-    assert!(parsed_toml.get("mcp_servers").and_then(|m| m.get("agx")).is_some());
+    assert!(parsed_toml
+        .get("mcp_servers")
+        .and_then(|m| m.get("agx"))
+        .is_some());
 
     // Verify native session file was NEVER touched
     assert_eq!(fs::read_to_string(&native_session).unwrap(), native_content);
@@ -98,7 +121,10 @@ fn test_init_auto_detect_backup_idempotent_and_readonly_sessions() {
     })
     .unwrap();
     assert!(
-        second.actions.iter().all(|a| a.status == "already_configured"),
+        second
+            .actions
+            .iter()
+            .all(|a| a.status == "already_configured"),
         "expected idempotent second run, got: {:?}",
         second.actions
     );
@@ -156,7 +182,9 @@ fn test_pr_attachment_redaction_and_fork_child_lineage_link() {
     let root = sessions.iter().find(|s| s.id == "cc-root").unwrap().clone();
     let pr_full = generate_pr_attachment(&root, None).unwrap();
     assert!(pr_full.markdown.contains("### Key Decisions"));
-    assert!(pr_full.markdown.contains("Use single-flight mutex with 30s skew"));
+    assert!(pr_full
+        .markdown
+        .contains("Use single-flight mutex with 30s skew"));
 
     // 1b. Sliced PR attachment (turns 2..3) redacts secret, excludes turn 1 & turn 4,
     // and does NOT leak full-session cached decisions from outside the slice.
@@ -166,21 +194,43 @@ fn test_pr_attachment_redaction_and_fork_child_lineage_link() {
     assert!(pr.redacted_secrets >= 1);
     assert!(!pr.markdown.contains("ghp_1234567890"));
     assert!(pr.markdown.contains("[REDACTED:GITHUB_TOKEN:"));
-    assert!(!pr.markdown.contains("Use single-flight mutex with 30s skew"));
+    assert!(!pr
+        .markdown
+        .contains("Use single-flight mutex with 30s skew"));
     assert!(!pr.markdown.contains("Turn 1 chitchat"));
 
     // 2. Fork at turn 2 -> link cx-child -> verify Lineage persists and discovers cleanly
-    let branch = fork_session("cc-root", 2, "exp-codex", Some("codex"), Some("/workspace/api"), false).unwrap();
-    let child = sessions.iter().find(|s| s.id == "cx-child").unwrap().clone();
+    let branch = fork_session(
+        "cc-root",
+        2,
+        "exp-codex",
+        Some("codex"),
+        Some("/workspace/api"),
+        false,
+    )
+    .unwrap();
+    let child = sessions
+        .iter()
+        .find(|s| s.id == "cx-child")
+        .unwrap()
+        .clone();
     let updated_branch = link_child_session_to_branch(&branch.branch_id, &child, "host-a").unwrap();
-    assert!(updated_branch.linked_child_sessions.contains(&"codex:cx-child".to_string()));
+    assert!(updated_branch
+        .linked_child_sessions
+        .contains(&"codex:cx-child".to_string()));
 
     let reloaded_branch = resolve_branch("exp-codex").unwrap();
-    assert_eq!(reloaded_branch.linked_child_sessions, vec!["codex:cx-child".to_string()]);
+    assert_eq!(
+        reloaded_branch.linked_child_sessions,
+        vec!["codex:cx-child".to_string()]
+    );
 
     let refreshed = discover_all_sessions("host-a", false, false);
     let linked_child = refreshed.iter().find(|s| s.id == "cx-child").unwrap();
-    let lin = linked_child.lineage.as_ref().expect("child session should have persisted Lineage");
+    let lin = linked_child
+        .lineage
+        .as_ref()
+        .expect("child session should have persisted Lineage");
     assert_eq!(lin.root_session_id, "cc-root");
     assert_eq!(lin.branch, "exp-codex");
     assert_eq!(lin.parent.as_deref(), Some(branch.branch_id.as_str()));

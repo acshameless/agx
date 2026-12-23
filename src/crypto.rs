@@ -54,9 +54,10 @@ pub struct EncryptedEnvelope {
     pub ciphertext_b64: String,
 }
 
-static KDF_CACHE: OnceLock<Mutex<HashMap<(String, [u8; 32]), [u8; 32]>>> = OnceLock::new();
+type KdfCacheMap = HashMap<(String, [u8; 32]), [u8; 32]>;
+static KDF_CACHE: OnceLock<Mutex<KdfCacheMap>> = OnceLock::new();
 
-fn kdf_cache() -> &'static Mutex<HashMap<(String, [u8; 32]), [u8; 32]>> {
+fn kdf_cache() -> &'static Mutex<KdfCacheMap> {
     KDF_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -118,10 +119,7 @@ pub fn resolve_passphrase(cfg: &E2eeConfig, explicit: Option<&str>) -> Result<St
         if !trimmed.is_empty() {
             return Ok(trimmed);
         }
-        return Err(anyhow!(
-            "E2EE key file {} is empty",
-            path.display()
-        ));
+        return Err(anyhow!("E2EE key file {} is empty", path.display()));
     }
 
     Err(anyhow!(
@@ -232,7 +230,10 @@ pub fn decrypt_bytes(
     expected_aad: &str,
 ) -> Result<Vec<u8>> {
     if env.version != ENVELOPE_VERSION {
-        return Err(anyhow!("Unsupported encrypted envelope version {}", env.version));
+        return Err(anyhow!(
+            "Unsupported encrypted envelope version {}",
+            env.version
+        ));
     }
     if env.cipher != CIPHER_NAME {
         return Err(anyhow!("Unsupported cipher `{}`", env.cipher));
@@ -251,7 +252,10 @@ pub fn decrypt_bytes(
         .decode(env.nonce_b64.trim())
         .context("Invalid base64 nonce in encrypted envelope")?;
     if nonce.len() != 24 {
-        return Err(anyhow!("Invalid XChaCha20-Poly1305 nonce length {}", nonce.len()));
+        return Err(anyhow!(
+            "Invalid XChaCha20-Poly1305 nonce length {}",
+            nonce.len()
+        ));
     }
     let ciphertext = B64
         .decode(env.ciphertext_b64.trim())
@@ -286,8 +290,8 @@ pub fn decrypt_json<T: DeserializeOwned>(
     expected_aad: &str,
 ) -> Result<T> {
     let bytes = decrypt_bytes(env, passphrase, expected_aad)?;
-    let val = serde_json::from_slice(&bytes)
-        .context("Failed to deserialize decrypted JSON payload")?;
+    let val =
+        serde_json::from_slice(&bytes).context("Failed to deserialize decrypted JSON payload")?;
     Ok(val)
 }
 
@@ -319,13 +323,23 @@ mod tests {
         assert!(decrypt_bytes(&env, "wrong-passphrase", &aad).is_err());
 
         // Mismatched expected AAD must fail (cross-session ciphertext swap defense)
-        assert!(decrypt_bytes(&env, "correct-horse-battery", "agx:v1:mac-a:claude-code:other").is_err());
+        assert!(decrypt_bytes(
+            &env,
+            "correct-horse-battery",
+            "agx:v1:mac-a:claude-code:other"
+        )
+        .is_err());
 
         // Tampered envelope AAD must fail
         let mut tampered_aad = env.clone();
         tampered_aad.aad = "agx:v1:mac-a:claude-code:other".into();
         assert!(decrypt_bytes(&tampered_aad, "correct-horse-battery", &aad).is_err());
-        assert!(decrypt_bytes(&tampered_aad, "correct-horse-battery", "agx:v1:mac-a:claude-code:other").is_err());
+        assert!(decrypt_bytes(
+            &tampered_aad,
+            "correct-horse-battery",
+            "agx:v1:mac-a:claude-code:other"
+        )
+        .is_err());
 
         // Excessive Argon2id KDF parameters must be rejected (DoS defense)
         let mut huge_kdf = env.clone();
@@ -357,10 +371,7 @@ mod tests {
         assert_eq!(dec1, sample);
 
         // Second decrypt hits in-memory KDF cache
-        let cache_key = (
-            env.salt_b64.clone(),
-            sha256_bytes(b"pass-cache-test"),
-        );
+        let cache_key = (env.salt_b64.clone(), sha256_bytes(b"pass-cache-test"));
         assert!(kdf_cache().lock().unwrap().contains_key(&cache_key));
 
         let dec2: Sample = decrypt_json(&env, "pass-cache-test", aad).unwrap();
@@ -387,7 +398,10 @@ mod tests {
         };
 
         // 1. Explicit wins
-        assert_eq!(resolve_passphrase(&cfg, Some("explicit-key")).unwrap(), "explicit-key");
+        assert_eq!(
+            resolve_passphrase(&cfg, Some("explicit-key")).unwrap(),
+            "explicit-key"
+        );
         // 2. Env wins over file
         assert_eq!(resolve_passphrase(&cfg, None).unwrap(), "env-secret-key");
         // 3. File fallback when env unset

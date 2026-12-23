@@ -379,14 +379,14 @@ fn test_pre_push_redaction_and_e2ee_roundtrip_env_and_keyfile() {
     let unlocked_env = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
     assert_eq!(unlocked_env.len(), 2);
 
-    let remote_cc = unlocked_env
-        .iter()
-        .find(|s| s.id == "cc-e2ee-1")
-        .unwrap();
+    let remote_cc = unlocked_env.iter().find(|s| s.id == "cc-e2ee-1").unwrap();
     assert_eq!(remote_cc.status, "remote");
     assert_eq!(remote_cc.cwd, "/srv/secret-payments-repo");
     assert_eq!(remote_cc.model, "claude-opus-4-1");
-    assert_eq!(remote_cc.summary, "Sensitive checkout billing summary marker");
+    assert_eq!(
+        remote_cc.summary,
+        "Sensitive checkout billing summary marker"
+    );
     assert_eq!(remote_cc.tags, vec!["secret-billing-tag"]);
     assert!(remote_cc.env_fingerprint.is_some());
     assert_eq!(
@@ -436,7 +436,9 @@ fn test_pre_push_redaction_and_e2ee_roundtrip_env_and_keyfile() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .collect();
     assert!(
-        agx_entries.iter().all(|f| f == "config.json" || f == "e2ee.key"),
+        agx_entries
+            .iter()
+            .all(|f| f == "config.json" || f == "e2ee.key" || f == "e2ee_revisions.json"),
         "unexpected files written under Host B ~/.agx/: {:?}",
         agx_entries
     );

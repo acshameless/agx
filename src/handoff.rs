@@ -1,10 +1,10 @@
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine;
 use crate::adapters::{find_adapter, heuristic_summary, parse_messages_for_session};
 use crate::config::{agx_dir, handoffs_dir, sanitize_host_id};
 use crate::env_diff::{collect_env_fingerprint, compute_env_diff, normalize_git_remote};
 use crate::model::{EnvDiff, EnvFingerprint, NormalizedMessage, Session};
 use anyhow::{anyhow, Result};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use chrono::Utc;
 use std::fs;
 use std::io::Write;
@@ -232,9 +232,15 @@ pub fn run_pre_handoff_hook(
 ) -> HookResult {
     let hooks_dir = agx_dir().join("hooks");
     let candidates = if cfg!(windows) {
-        vec![hooks_dir.join("PreHandoff.ps1"), hooks_dir.join("PreHandoff.cmd")]
+        vec![
+            hooks_dir.join("PreHandoff.ps1"),
+            hooks_dir.join("PreHandoff.cmd"),
+        ]
     } else {
-        vec![hooks_dir.join("PreHandoff"), hooks_dir.join("PreHandoff.sh")]
+        vec![
+            hooks_dir.join("PreHandoff"),
+            hooks_dir.join("PreHandoff.sh"),
+        ]
     };
     let Some(script) = candidates.into_iter().find(|p| p.is_file()) else {
         return HookResult {
@@ -347,15 +353,16 @@ pub fn generate_handoff_pack_with_messages(
     target_agent: &str,
     target_cwd: &str,
 ) -> Result<HandoffPack> {
-    let src_fp: EnvFingerprint = session
-        .env_fingerprint
-        .clone()
-        .unwrap_or_else(|| EnvFingerprint {
-            host: session.host.clone(),
-            agent: session.agent.clone(),
-            cwd_display: session.cwd.clone(),
-            ..Default::default()
-        });
+    let src_fp: EnvFingerprint =
+        session
+            .env_fingerprint
+            .clone()
+            .unwrap_or_else(|| EnvFingerprint {
+                host: session.host.clone(),
+                agent: session.agent.clone(),
+                cwd_display: session.cwd.clone(),
+                ..Default::default()
+            });
     let dst_fp = collect_env_fingerprint(&sanitize_host_id(target_host), target_agent, target_cwd);
     let diff = compute_env_diff(&src_fp, &dst_fp, &session.used_tools);
     let hook_result = run_pre_handoff_hook(session, target_agent, target_cwd, &diff);
@@ -367,7 +374,8 @@ pub fn generate_handoff_pack_with_messages(
     let latest_md_path = handoffs_dir().join("latest.md");
 
     let mut rstats = crate::redact::RedactionStats::default();
-    let transcript_md = crate::redact::redact_text(&render_indexed_transcript(session, msgs), &mut rstats);
+    let transcript_md =
+        crate::redact::redact_text(&render_indexed_transcript(session, msgs), &mut rstats);
     crate::store::atomic_write_bytes(&transcript_md_path, transcript_md.as_bytes())?;
 
     let summary = if !session.summary.is_empty() {
@@ -378,13 +386,22 @@ pub fn generate_handoff_pack_with_messages(
 
     let mut md = String::new();
     md.push_str("# agx Session Handoff Pack\n\n");
-    md.push_str(&format!("- **Source**: `{}` on `{}` (`{}`)\n", session.agent, session.host, session.id));
-    md.push_str(&format!("- **Target**: `{target_agent}` on `{}` (`{target_cwd}`)\n", dst_fp.host));
+    md.push_str(&format!(
+        "- **Source**: `{}` on `{}` (`{}`)\n",
+        session.agent, session.host, session.id
+    ));
+    md.push_str(&format!(
+        "- **Target**: `{target_agent}` on `{}` (`{target_cwd}`)\n",
+        dst_fp.host
+    ));
     if let Some([s_turn, e_turn]) = turn_range {
         md.push_str(&format!("- **Turn Range**: `{s_turn}..{e_turn}`\n"));
     }
     md.push_str(&format!("- **Generated**: `{}`\n", Utc::now().to_rfc3339()));
-    md.push_str(&format!("- **Full Indexed Transcript**: `{}`\n\n", transcript_md_path.display()));
+    md.push_str(&format!(
+        "- **Full Indexed Transcript**: `{}`\n\n",
+        transcript_md_path.display()
+    ));
 
     md.push_str("## 1. Summary & Context\n\n");
     md.push_str(&format!("{summary}\n\n"));
@@ -443,7 +460,9 @@ pub fn generate_handoff_pack_with_messages(
         ));
     }
     md.push_str("\n## 5. Instructions for Target Agent\n\n");
-    md.push_str("1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n");
+    md.push_str(
+        "1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n",
+    );
     md.push_str("2. Verify current local files on disk (git commit or uncommitted edits may have drifted).\n");
     md.push_str(&format!(
         "3. Read `{}` only for specific turns you need (use the Turn Index table at the top).\n",
@@ -597,12 +616,24 @@ pub fn launch_handoff_interactive(pack: &HandoffPack) -> Result<()> {
         .ok_or_else(|| anyhow!("Empty launch command"))?;
 
     let _ = copy_to_clipboard(&pack.pointer_prompt);
-    println!("\n[agx] Handoff pack written to: {}", pack.handoff_md_path.display());
-    println!("[agx] Pointer prompt copied to clipboard — paste (Cmd+V / Ctrl+Shift+V) once {} opens:\n", adapter.display_name());
+    println!(
+        "\n[agx] Handoff pack written to: {}",
+        pack.handoff_md_path.display()
+    );
+    println!(
+        "[agx] Pointer prompt copied to clipboard — paste (Cmd+V / Ctrl+Shift+V) once {} opens:\n",
+        adapter.display_name()
+    );
     println!("  {}\n", pack.pointer_prompt.replace('\n', "\n  "));
 
     let mut cmd = build_cli_command(bin, args)?;
-    if !pack.target_cwd.is_empty() && Path::new(&pack.target_cwd).is_dir() {
+    if !pack.target_cwd.is_empty() {
+        if !Path::new(&pack.target_cwd).is_dir() {
+            return Err(anyhow!(
+                "Refusing to launch agent: target workspace directory does not exist: {}",
+                pack.target_cwd
+            ));
+        }
         cmd.current_dir(&pack.target_cwd);
     }
     let status = cmd.status()?;
@@ -614,6 +645,13 @@ pub fn launch_handoff_interactive(pack: &HandoffPack) -> Result<()> {
 
 /// Resume a local session natively using its adapter's `resume_command`.
 pub fn resume_local_session(session: &Session) -> Result<()> {
+    if session.status == "locked" {
+        return Err(anyhow!(
+            "Session {}:{} is E2EE-locked; configure AGX_E2EE_PASSPHRASE or key_file first",
+            session.agent,
+            session.id
+        ));
+    }
     let adapter = find_adapter(&session.agent)
         .ok_or_else(|| anyhow!("No adapter for agent {}", session.agent))?;
     let parts = adapter.resume_command(&session.id, &session.cwd);
@@ -621,7 +659,13 @@ pub fn resume_local_session(session: &Session) -> Result<()> {
         .split_first()
         .ok_or_else(|| anyhow!("Empty resume command"))?;
     let mut cmd = build_cli_command(bin, args)?;
-    if !session.cwd.is_empty() && Path::new(&session.cwd).is_dir() {
+    if !session.cwd.is_empty() {
+        if !Path::new(&session.cwd).is_dir() {
+            return Err(anyhow!(
+                "Refusing to resume session: workspace directory does not exist: {}",
+                session.cwd
+            ));
+        }
         cmd.current_dir(&session.cwd);
     }
     let status = cmd.status()?;

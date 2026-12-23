@@ -6,8 +6,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
-    pub agent: String,        // "claude-code" | "codex" | "cline" | "kiro" | "gemini"
-    pub host: String,         // originating host_id
+    pub agent: String, // "claude-code" | "codex" | "cline" | "kiro" | "gemini"
+    pub host: String,  // originating host_id
     pub is_remote: bool,
     pub shared: bool,
     pub sync_state: SyncState,
@@ -16,7 +16,7 @@ pub struct Session {
     pub tags: Vec<String>,
     pub favorite: bool,
     pub cwd: String,
-    pub status: String,       // "idle" | "completed" | "remote" | "saved"
+    pub status: String, // "idle" | "completed" | "remote" | "saved"
     pub model: String,
     pub updated_at: String,
     pub mtime: f64,

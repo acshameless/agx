@@ -400,7 +400,14 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
     })
     .to_string();
     let cc_sync_out = agx_cmd(home)
-        .args(["hook", "claude-code", "stop", "--sync", "--payload", &cc_payload])
+        .args([
+            "hook",
+            "claude-code",
+            "stop",
+            "--sync",
+            "--payload",
+            &cc_payload,
+        ])
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -412,10 +419,20 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
     let cc_res: HookIngestionResult = serde_json::from_slice(&cc_sync_out.stdout).unwrap();
     assert!(cc_res.processed_sync);
     assert!(!cc_res.worker_spawned);
-    assert!(cc_res.auto_synced, "matching 4-turn claude-code session must auto-sync");
-    assert!(cc_res.summary.as_deref().unwrap_or("").contains("SQLite WAL"));
+    assert!(
+        cc_res.auto_synced,
+        "matching 4-turn claude-code session must auto-sync"
+    );
+    assert!(cc_res
+        .summary
+        .as_deref()
+        .unwrap_or("")
+        .contains("SQLite WAL"));
     assert!(cc_res.decisions.iter().any(|d| d.contains("WAL mode")));
-    assert!(cc_res.lessons.iter().any(|l| l.contains("Root cause") || l.contains("Avoid")));
+    assert!(cc_res
+        .lessons
+        .iter()
+        .any(|l| l.contains("Root cause") || l.contains("Avoid")));
 
     assert!(sync_dir
         .join("hosts/hook-host/sessions/claude-code__cc-hook-sync/meta.json")
@@ -452,7 +469,11 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
         "hook_event_name": "TaskComplete"
     })
     .to_string();
-    let cl_out = run_with_stdin(home, &["hook", "cline", "task-complete", "--sync"], &cl_payload);
+    let cl_out = run_with_stdin(
+        home,
+        &["hook", "cline", "task-complete", "--sync"],
+        &cl_payload,
+    );
     assert!(
         cl_out.status.success(),
         "cline task-complete failed: {}",
@@ -461,7 +482,10 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
     let cl_res: HookIngestionResult = serde_json::from_slice(&cl_out.stdout).unwrap();
     assert!(cl_res.processed_sync);
     assert!(!cl_res.auto_synced);
-    assert!(cl_res.decisions.iter().any(|d| d.contains("workspaceRoots")));
+    assert!(cl_res
+        .decisions
+        .iter()
+        .any(|d| d.contains("workspaceRoots")));
     assert!(cl_res.lessons.iter().any(|l| l.contains("never block")));
 
     // 5. Codex stop (--sync --payload) -> 3 turns, wrong agent -> distilled, NOT auto-synced
@@ -472,7 +496,14 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
     })
     .to_string();
     let cx_stop_out = agx_cmd(home)
-        .args(["hook", "codex", "stop", "--sync", "--payload", &cx_stop_payload])
+        .args([
+            "hook",
+            "codex",
+            "stop",
+            "--sync",
+            "--payload",
+            &cx_stop_payload,
+        ])
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -480,7 +511,10 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
     let cx_stop_res: HookIngestionResult = serde_json::from_slice(&cx_stop_out.stdout).unwrap();
     assert!(cx_stop_res.processed_sync);
     assert!(!cx_stop_res.auto_synced);
-    assert!(cx_stop_res.decisions.iter().any(|d| d.contains("stream lines")));
+    assert!(cx_stop_res
+        .decisions
+        .iter()
+        .any(|d| d.contains("stream lines")));
     assert!(!sync_dir
         .join("hosts/hook-host/sessions/codex__rollout-cx-hook-stop")
         .exists());
@@ -503,8 +537,7 @@ fn test_hooks_sync_async_worker_snippets_autosync_and_readonly_native_dirs() {
         "codex notify arg3 failed: {}",
         String::from_utf8_lossy(&cx_notify_out.stderr)
     );
-    let cx_notify_res: HookIngestionResult =
-        serde_json::from_slice(&cx_notify_out.stdout).unwrap();
+    let cx_notify_res: HookIngestionResult = serde_json::from_slice(&cx_notify_out.stdout).unwrap();
     assert!(cx_notify_res.processed_sync);
     assert!(cx_notify_res
         .decisions

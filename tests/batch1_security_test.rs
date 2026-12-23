@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 use agx::config::{load_config, save_config, AgxConfig};
 use agx::crypto::{
     decrypt_bytes, encrypt_bytes, session_messages_aad, session_meta_aad, MAX_ARGON2_M_COST,
@@ -221,8 +222,7 @@ fn test_h4_pre_push_redacts_meta_json_fields() {
     let rep = sync_push(&cfg, &[session], false).unwrap();
     assert_eq!(rep.pushed_count, 1);
 
-    let meta_path = sync_dir
-        .join("hosts/mac-a/sessions/claude-code__s-redact/meta.json");
+    let meta_path = sync_dir.join("hosts/mac-a/sessions/claude-code__s-redact/meta.json");
     let raw_meta = fs::read_to_string(&meta_path).unwrap();
     assert!(
         !raw_meta.contains(fake_key),
@@ -315,7 +315,9 @@ fn test_h9_git_status_porcelain_utf8_filename_no_panic() {
             .unwrap()
     };
     assert!(run(&["init"]).status.success());
-    assert!(run(&["config", "user.email", "test@example.com"]).status.success());
+    assert!(run(&["config", "user.email", "test@example.com"])
+        .status
+        .success());
     assert!(run(&["config", "user.name", "Test"]).status.success());
     assert!(run(&["config", "core.quotepath", "false"]).status.success());
 
@@ -374,7 +376,11 @@ fn test_h2_h8_h10_setup_preserves_perms_quotes_and_custom_hooks() {
 
     fs::create_dir_all(sb.root.join(".codex")).unwrap();
     let codex_toml = sb.root.join(".codex/config.toml");
-    fs::write(&codex_toml, "notify = [\"/usr/local/bin/other-notifier\"]\n").unwrap();
+    fs::write(
+        &codex_toml,
+        "notify = [\"/usr/local/bin/other-notifier\"]\n",
+    )
+    .unwrap();
 
     fs::create_dir_all(sb.root.join(".cline/hooks")).unwrap();
     let cline_hook = sb.root.join(".cline/hooks/TaskComplete");

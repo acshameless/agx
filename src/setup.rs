@@ -280,9 +280,7 @@ fn configure_codex_toml(
     let mut changed = false;
 
     if want_mcp {
-        let has_agx_table = existing
-            .lines()
-            .any(|l| l.trim() == "[mcp_servers.agx]");
+        let has_agx_table = existing.lines().any(|l| l.trim() == "[mcp_servers.agx]");
         if has_agx_table {
             reports.push(InitActionReport {
                 agent: "codex".into(),
@@ -594,8 +592,12 @@ fn configure_hermes_yaml_mcp(
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect();
-    let has_mcp_servers = active_lines.iter().any(|l| l.trim_start().starts_with("mcp_servers:"));
-    let has_agx = active_lines.iter().any(|l| l.trim_start().starts_with("agx:"));
+    let has_mcp_servers = active_lines
+        .iter()
+        .any(|l| l.trim_start().starts_with("mcp_servers:"));
+    let has_agx = active_lines
+        .iter()
+        .any(|l| l.trim_start().starts_with("agx:"));
     if has_agx && has_mcp_servers {
         return Ok(InitActionReport {
             agent: "hermes".into(),
@@ -645,7 +647,8 @@ fn configure_hermes_yaml_mcp(
 /// Auto-detect installed coding agents and configure agx MCP Server + lifecycle hooks non-destructively.
 /// Never touches native session/chat history files.
 pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Unable to resolve HOME directory"))?;
+    let home =
+        dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Unable to resolve HOME directory"))?;
     let agx_bin = resolve_agx_bin(opts.agx_bin_override.as_deref());
     let want_mcp = !opts.hooks_only;
     let want_hooks = !opts.mcp_only;
@@ -657,7 +660,11 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
     let allow = |id: &str| -> bool {
         filter
             .as_deref()
-            .map(|f| f == id || id.starts_with(f))
+            .map(|f| {
+                f == id
+                    || (f == "claude" && id == "claude-code")
+                    || (f == "gemini-cli" && id == "gemini")
+            })
             .unwrap_or(true)
     };
 
@@ -761,8 +768,8 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
 
     // 6. Google Antigravity
     if allow("antigravity") {
-        let installed = home.join(".gemini/antigravity").is_dir()
-            || filter.as_deref() == Some("antigravity");
+        let installed =
+            home.join(".gemini/antigravity").is_dir() || filter.as_deref() == Some("antigravity");
         if installed {
             detected_agents.push("antigravity".into());
             if want_mcp {

@@ -190,7 +190,10 @@ pub fn distill_session_offline(
                     last_error_snippet = Some(truncate_chars(&clean, 100));
                 } else if m.role == "assistant" && has_resolution_cue(&low) {
                     if let Some(ref err) = last_error_snippet {
-                        let pair = format!("Error ({err}) -> Resolution: {}", truncate_chars(&clean, 120));
+                        let pair = format!(
+                            "Error ({err}) -> Resolution: {}",
+                            truncate_chars(&clean, 120)
+                        );
                         push_unique(&mut lessons, &mut seen_lessons, &pair, 8);
                         last_error_snippet = None;
                     }
@@ -294,7 +297,9 @@ pub fn distill_and_save(
     let mut final_tags = out.tags.clone();
 
     update_store(|store| {
-        let entry = store.entry(key.clone()).or_insert_with(CachedSessionMeta::default);
+        let entry = store
+            .entry(key.clone())
+            .or_insert_with(CachedSessionMeta::default);
         if entry.source == "manual" && !entry.summary.is_empty() {
             final_summary = entry.summary.clone();
         } else {
@@ -421,9 +426,7 @@ fn distill_with_http(
         .timeout_connect(timeout)
         .build();
 
-    let mut req = agent
-        .post(endpoint)
-        .set("Content-Type", "application/json");
+    let mut req = agent.post(endpoint).set("Content-Type", "application/json");
 
     let key_env = if !cfg.distiller.api_key_env.trim().is_empty() {
         Some(cfg.distiller.api_key_env.trim())
@@ -453,11 +456,31 @@ fn distill_with_http(
     let redact_out = |mut d: DistillationOutput| -> DistillationOutput {
         let mut st = RedactionStats::default();
         d.summary = redact_text(&d.summary, &mut st);
-        d.decisions = d.decisions.into_iter().map(|x| redact_text(&x, &mut st)).collect();
-        d.lessons = d.lessons.into_iter().map(|x| redact_text(&x, &mut st)).collect();
-        d.actions = d.actions.into_iter().map(|x| redact_text(&x, &mut st)).collect();
-        d.tags = d.tags.into_iter().map(|x| redact_text(&x, &mut st)).collect();
-        d.turn_summaries = d.turn_summaries.into_iter().map(|x| redact_text(&x, &mut st)).collect();
+        d.decisions = d
+            .decisions
+            .into_iter()
+            .map(|x| redact_text(&x, &mut st))
+            .collect();
+        d.lessons = d
+            .lessons
+            .into_iter()
+            .map(|x| redact_text(&x, &mut st))
+            .collect();
+        d.actions = d
+            .actions
+            .into_iter()
+            .map(|x| redact_text(&x, &mut st))
+            .collect();
+        d.tags = d
+            .tags
+            .into_iter()
+            .map(|x| redact_text(&x, &mut st))
+            .collect();
+        d.turn_summaries = d
+            .turn_summaries
+            .into_iter()
+            .map(|x| redact_text(&x, &mut st))
+            .collect();
         if d.turn_summaries.is_empty() {
             d.turn_summaries = extract_turn_summaries(msgs);
         }
@@ -465,7 +488,8 @@ fn distill_with_http(
     };
 
     if let Ok(direct) = serde_json::from_value::<DistillationOutput>(val.clone()) {
-        if !direct.summary.is_empty() || !direct.decisions.is_empty() || !direct.lessons.is_empty() {
+        if !direct.summary.is_empty() || !direct.decisions.is_empty() || !direct.lessons.is_empty()
+        {
             return Ok(redact_out(direct));
         }
     }
@@ -627,8 +651,10 @@ pub fn slugify(raw: &str) -> String {
 pub fn format_skill_md(knowledge: &DistilledKnowledge) -> String {
     let safe_name = slugify(&knowledge.slug);
     let safe_desc = collapse_whitespace(&knowledge.description);
-    let yaml_name = serde_json::to_string(&safe_name).unwrap_or_else(|_| "\"distilled-skill\"".into());
-    let yaml_desc = serde_json::to_string(&safe_desc).unwrap_or_else(|_| "\"Distilled skill\"".into());
+    let yaml_name =
+        serde_json::to_string(&safe_name).unwrap_or_else(|_| "\"distilled-skill\"".into());
+    let yaml_desc =
+        serde_json::to_string(&safe_desc).unwrap_or_else(|_| "\"Distilled skill\"".into());
 
     let mut md = String::new();
     md.push_str("---\n");
@@ -725,7 +751,10 @@ pub fn format_runbook_md(knowledge: &DistilledKnowledge) -> String {
     if !knowledge.tags.is_empty() {
         md.push_str(&format!("- **Tags**: `{}`\n", knowledge.tags.join("`, `")));
     }
-    if knowledge.used_tools.is_empty() && knowledge.touched_files.is_empty() && knowledge.tags.is_empty() {
+    if knowledge.used_tools.is_empty()
+        && knowledge.touched_files.is_empty()
+        && knowledge.tags.is_empty()
+    {
         md.push_str("- Standard workspace environment.\n");
     }
     md.push('\n');
@@ -784,7 +813,10 @@ pub fn write_distilled_output(
     };
 
     let target = match output_path {
-        Some(p) => p.to_path_buf(),
+        Some(p) => {
+            crate::config::assert_safe_output_path(p)?;
+            p.to_path_buf()
+        }
         None => {
             let filename = if is_runbook { "RUNBOOK.md" } else { "SKILL.md" };
             distilled_dir().join(&knowledge.slug).join(filename)
@@ -979,17 +1011,8 @@ fn has_resolution_cue(low: &str) -> bool {
 
 fn extract_commands_from_line(line: &str, actions: &mut Vec<String>, seen: &mut BTreeSet<String>) {
     let prefixes = [
-        "cargo ",
-        "npm ",
-        "pnpm ",
-        "yarn ",
-        "pytest",
-        "go test",
-        "docker ",
-        "kubectl ",
-        "git ",
-        "agx ",
-        "sqlite3 ",
+        "cargo ", "npm ", "pnpm ", "yarn ", "pytest", "go test", "docker ", "kubectl ", "git ",
+        "agx ", "sqlite3 ",
     ];
     // Extract backticked snippets first
     let mut rest = line;
@@ -1124,8 +1147,14 @@ mod tests {
 
         let out = distill_session(&cfg, &sess, &msgs);
         assert!(!out.summary.is_empty());
-        assert!(out.decisions.iter().any(|d| d.contains("single-flight Mutex")));
-        assert!(out.lessons.iter().any(|l| l.contains("Root cause") || l.contains("Fixed by")));
+        assert!(out
+            .decisions
+            .iter()
+            .any(|d| d.contains("single-flight Mutex")));
+        assert!(out
+            .lessons
+            .iter()
+            .any(|l| l.contains("Root cause") || l.contains("Fixed by")));
         assert!(out.actions.iter().any(|a| a.contains("cargo test auth")));
         assert!(out.tags.contains(&"rust".to_string()));
         assert!(out.tags.contains(&"auth".to_string()));
@@ -1238,7 +1267,10 @@ mod tests {
             }
             body.truncate(content_len);
             let req_text = String::from_utf8_lossy(&body).to_string();
-            assert!(!req_text.contains("ghp_1234567890"), "raw secret leaked to HTTP distiller!");
+            assert!(
+                !req_text.contains("ghp_1234567890"),
+                "raw secret leaked to HTTP distiller!"
+            );
             assert!(
                 req_text.contains("[REDACTED:GITHUB_TOKEN:"),
                 "expected redacted token in body, got: {req_text}"

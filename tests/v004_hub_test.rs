@@ -76,7 +76,9 @@ fn v004_distill_turn_summaries_skips_filler_lines() {
         },
         NormalizedMessage {
             role: "assistant".into(),
-            text: "Sure, I'll update it now.\nImplemented single-flight RefreshGuard with 30s skew.".into(),
+            text:
+                "Sure, I'll update it now.\nImplemented single-flight RefreshGuard with 30s skew."
+                    .into(),
             tools: vec!["edit_file".into()],
             mode: None,
         },
@@ -103,7 +105,9 @@ fn v004_skills_hub_doctor_and_mcp_read_write_tools() {
         assert!(saved.is_file());
 
         let listed = list_skills(Some(dir));
-        assert!(listed.iter().any(|s| s.name == "oauth-guard" && s.source == "agx-hub"));
+        assert!(listed
+            .iter()
+            .any(|s| s.name == "oauth-guard" && s.source == "agx-hub"));
 
         let (_rec, content) = get_skill("oauth-guard", Some(dir)).unwrap();
         assert!(content.contains("Single-flight OAuth refresh pattern"));
@@ -112,7 +116,6 @@ fn v004_skills_hub_doctor_and_mcp_read_write_tools() {
         // 2. MCP tools/list exposes 7 tools including list_skills, get_skill, save_memory
         let cfg = McpServerConfig {
             workspace: Some(dir.to_path_buf()),
-            ..Default::default()
         };
         let list_resp = handle_jsonrpc_line(
             &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).to_string(),
@@ -124,8 +127,14 @@ fn v004_skills_hub_doctor_and_mcp_read_write_tools() {
         assert!(names.contains(&"list_skills"));
         assert!(names.contains(&"get_skill"));
         assert!(names.contains(&"save_memory"));
-        let read_tool = tools.iter().find(|t| t["name"] == "read_transcript_range").unwrap();
-        assert_eq!(read_tool["inputSchema"]["properties"]["redact"]["default"], true);
+        let read_tool = tools
+            .iter()
+            .find(|t| t["name"] == "read_transcript_range")
+            .unwrap();
+        assert_eq!(
+            read_tool["inputSchema"]["properties"]["redact"]["default"],
+            true
+        );
 
         // 3. MCP save_memory persists redacted decision/lesson into shared hub
         let save_resp = handle_jsonrpc_line(
@@ -192,7 +201,12 @@ fn v004_pr_turn_slicing_ignores_full_session_cached_summary() {
         ];
         fs::write(
             &msg_path,
-            lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n",
+            lines
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
         )
         .unwrap();
 
@@ -226,7 +240,9 @@ fn v004_pr_turn_slicing_ignores_full_session_cached_summary() {
         .unwrap();
 
         let att = generate_pr_attachment(&session, Some("3..4")).unwrap();
-        assert!(!att.markdown.contains("FULL_SESSION_CACHED_SUMMARY_SHOULD_NOT_APPEAR"));
+        assert!(!att
+            .markdown
+            .contains("FULL_SESSION_CACHED_SUMMARY_SHOULD_NOT_APPEAR"));
         assert!(att.markdown.contains("CoreDNS") || att.markdown.contains("ndots:2"));
     });
 }

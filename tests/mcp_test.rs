@@ -311,10 +311,13 @@ fn test_mcp_stdio_jsonrpc_lifecycle_tools_errors_and_readonly_native_dirs() {
     assert_eq!(init["result"]["serverInfo"]["name"], "agx");
 
     // 2. notifications/initialized (no response) + blank line (ignored) + ping (first line back must be ping!)
-    client.send_raw(&json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/initialized"
-    }).to_string());
+    client.send_raw(
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        })
+        .to_string(),
+    );
     client.send_raw("   \t  ");
     let ping = client.call(json!({
         "jsonrpc": "2.0",
@@ -367,10 +370,26 @@ fn test_mcp_stdio_jsonrpc_lifecycle_tools_errors_and_readonly_native_dirs() {
         .iter()
         .map(|r| r["id"].as_str().unwrap())
         .collect();
-    assert!(ws_ids.contains(&"cc-mcp-main"), "missing claude-code hit: {:?}", ws_ids);
-    assert!(ws_ids.contains(&"rollout-cx-mcp"), "missing codex hit: {:?}", ws_ids);
-    assert!(ws_ids.contains(&"cl-mcp-main"), "missing cline hit: {:?}", ws_ids);
-    assert!(ws_ids.contains(&branch.branch_id.as_str()), "missing fork hit: {:?}", ws_ids);
+    assert!(
+        ws_ids.contains(&"cc-mcp-main"),
+        "missing claude-code hit: {:?}",
+        ws_ids
+    );
+    assert!(
+        ws_ids.contains(&"rollout-cx-mcp"),
+        "missing codex hit: {:?}",
+        ws_ids
+    );
+    assert!(
+        ws_ids.contains(&"cl-mcp-main"),
+        "missing cline hit: {:?}",
+        ws_ids
+    );
+    assert!(
+        ws_ids.contains(&branch.branch_id.as_str()),
+        "missing fork hit: {:?}",
+        ws_ids
+    );
     assert!(
         !ws_ids.contains(&"cc-mcp-other"),
         "default --workspace filter must exclude other-repo: {:?}",
@@ -405,14 +424,21 @@ fn test_mcp_stdio_jsonrpc_lifecycle_tools_errors_and_readonly_native_dirs() {
             "arguments": { "query": "kubernetes pod", "mode": "semantic" }
         }
     }));
-    assert_eq!(search_sem["result"]["structuredContent"]["mode"], "semantic");
+    assert_eq!(
+        search_sem["result"]["structuredContent"]["mode"],
+        "semantic"
+    );
     let sem_ids: Vec<&str> = search_sem["result"]["structuredContent"]["results"]
         .as_array()
         .unwrap()
         .iter()
         .map(|r| r["id"].as_str().unwrap())
         .collect();
-    assert!(sem_ids.contains(&"cl-mcp-main"), "semantic hits: {:?}", sem_ids);
+    assert!(
+        sem_ids.contains(&"cl-mcp-main"),
+        "semantic hits: {:?}",
+        sem_ids
+    );
 
     // 5. tools/call -> read_transcript_range
     let read_slice = client.call(json!({
@@ -490,7 +516,10 @@ fn test_mcp_stdio_jsonrpc_lifecycle_tools_errors_and_readonly_native_dirs() {
     assert_eq!(ho_mem["result"]["isError"], false);
     assert_eq!(ho_mem["result"]["structuredContent"]["start_turn"], 1);
     assert_eq!(ho_mem["result"]["structuredContent"]["end_turn"], 2);
-    assert_eq!(ho_mem["result"]["structuredContent"]["target_cwd"], "/workspace/mcp-repo");
+    assert_eq!(
+        ho_mem["result"]["structuredContent"]["target_cwd"],
+        "/workspace/mcp-repo"
+    );
     assert!(ho_mem["result"]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -569,7 +598,10 @@ fn test_mcp_stdio_jsonrpc_lifecycle_tools_errors_and_readonly_native_dirs() {
 
     // 9. Close stdin and verify clean exit status 0
     let status = client.close_and_wait();
-    assert!(status.success(), "agx mcp exited with non-zero status: {status:?}");
+    assert!(
+        status.success(),
+        "agx mcp exited with non-zero status: {status:?}"
+    );
 
     // Native agent directories remain strictly unmodified
     assert_native_dirs_unmodified(home, &native_before);

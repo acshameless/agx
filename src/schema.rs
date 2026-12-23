@@ -13,7 +13,7 @@ pub fn schema_value() -> Value {
         .expect("embedded agent-session.v1.schema.json must be valid JSON")
 }
 
-fn normalize_canonical_role(raw: &str) -> String {
+pub fn normalize_canonical_role(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "user" | "human" => "user".into(),
         "assistant" | "model" | "gemini" | "ai" | "bot" | "aider" => "assistant".into(),
@@ -29,15 +29,16 @@ pub fn session_to_canonical(
     turn_range: Option<[usize; 2]>,
 ) -> CanonicalSession {
     let store = load_store();
-    let k = store_key(&session.host, &session.agent, &session.id, session.is_remote);
+    let k = store_key(
+        &session.host,
+        &session.agent,
+        &session.id,
+        session.is_remote,
+    );
     let cached = store.get(&k);
 
-    let decisions = cached
-        .map(|c| c.decisions.clone())
-        .unwrap_or_default();
-    let lessons = cached
-        .map(|c| c.lessons.clone())
-        .unwrap_or_default();
+    let decisions = cached.map(|c| c.decisions.clone()).unwrap_or_default();
+    let lessons = cached.map(|c| c.lessons.clone()).unwrap_or_default();
 
     let canonical_messages: Vec<CanonicalMessage> = if let Some([start, end]) = turn_range {
         let s = start.max(1);
@@ -138,7 +139,9 @@ fn validate_node(
     depth: usize,
 ) -> Result<()> {
     if depth > 48 {
-        return Err(anyhow!("Schema reference recursion depth exceeded at {path}"));
+        return Err(anyhow!(
+            "Schema reference recursion depth exceeded at {path}"
+        ));
     }
 
     match subschema {
@@ -151,9 +154,8 @@ fn validate_node(
     }
 
     if let Some(ref_str) = subschema.get("$ref").and_then(|v| v.as_str()) {
-        let target = resolve_ref(root, ref_str).ok_or_else(|| {
-            anyhow!("Unresolved schema $ref `{ref_str}` at {path}")
-        })?;
+        let target = resolve_ref(root, ref_str)
+            .ok_or_else(|| anyhow!("Unresolved schema $ref `{ref_str}` at {path}"))?;
         validate_node(root, target, instance, path, depth + 1)?;
     }
 
@@ -185,9 +187,7 @@ fn validate_node(
     if let Some(num) = instance.as_f64() {
         if let Some(min) = subschema.get("minimum").and_then(|v| v.as_f64()) {
             if num < min {
-                return Err(anyhow!(
-                    "Number {num} at {path} is less than minimum {min}"
-                ));
+                return Err(anyhow!("Number {num} at {path} is less than minimum {min}"));
             }
         }
     }
@@ -236,13 +236,7 @@ fn validate_node(
 
         for (key, val) in obj {
             if let Some(prop_schema) = props_map.and_then(|m| m.get(key)) {
-                validate_node(
-                    root,
-                    prop_schema,
-                    val,
-                    &format!("{path}.{key}"),
-                    depth + 1,
-                )?;
+                validate_node(root, prop_schema, val, &format!("{path}.{key}"), depth + 1)?;
             } else if let Some(addl) = addl_props {
                 match addl {
                     Value::Bool(false) => {
@@ -252,13 +246,7 @@ fn validate_node(
                     }
                     Value::Bool(true) => {}
                     other => {
-                        validate_node(
-                            root,
-                            other,
-                            val,
-                            &format!("{path}.{key}"),
-                            depth + 1,
-                        )?;
+                        validate_node(root, other, val, &format!("{path}.{key}"), depth + 1)?;
                     }
                 }
             }

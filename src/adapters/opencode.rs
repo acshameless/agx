@@ -31,14 +31,14 @@ fn ms_to_rfc3339(ts_ms: i64) -> (String, f64) {
     } else {
         ts_ms
     };
-    let dt: DateTime<Utc> = Utc
-        .timestamp_opt(secs, 0)
-        .single()
-        .unwrap_or_else(Utc::now);
+    let dt: DateTime<Utc> = Utc.timestamp_opt(secs, 0).single().unwrap_or_else(Utc::now);
     (dt.to_rfc3339(), secs as f64)
 }
 
-fn parse_opencode_messages_with_conn(conn: &Connection, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+fn parse_opencode_messages_with_conn(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<Vec<NormalizedMessage>> {
     let mut stmt = conn.prepare(
         "SELECT m.id, m.data FROM message m WHERE m.session_id = ?1 ORDER BY m.time_created ASC, m.id ASC",
     )?;
@@ -49,9 +49,8 @@ fn parse_opencode_messages_with_conn(conn: &Connection, session_id: &str) -> Res
         .filter_map(|r| r.ok())
         .collect();
 
-    let mut part_stmt = conn.prepare(
-        "SELECT data FROM part WHERE message_id = ?1 ORDER BY time_created ASC, id ASC",
-    )?;
+    let mut part_stmt = conn
+        .prepare("SELECT data FROM part WHERE message_id = ?1 ORDER BY time_created ASC, id ASC")?;
 
     let mut out = Vec::new();
     for (msg_id, msg_data) in msg_rows {
@@ -61,10 +60,7 @@ fn parse_opencode_messages_with_conn(conn: &Connection, session_id: &str) -> Res
             .and_then(|v| v.as_str())
             .unwrap_or("assistant")
             .to_ascii_lowercase();
-        let mode = mv
-            .get("mode")
-            .and_then(|v| v.as_str())
-            .map(String::from);
+        let mode = mv.get("mode").and_then(|v| v.as_str()).map(String::from);
 
         let mut texts = Vec::new();
         let mut tools = BTreeSet::new();
@@ -219,7 +215,16 @@ impl AgentAdapter for OpenCodeAdapter {
                 } else {
                     msgs.iter()
                         .find(|m| m.role == "user" && !m.text.trim().is_empty())
-                        .map(|m| m.text.lines().next().unwrap_or("").trim().chars().take(100).collect())
+                        .map(|m| {
+                            m.text
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(100)
+                                .collect()
+                        })
                         .unwrap_or_else(|| format!("OpenCode session ({sid})"))
                 };
                 let (updated_at, mtime) = ms_to_rfc3339(updated_ms);
@@ -281,7 +286,8 @@ impl AgentAdapter for OpenCodeAdapter {
                 };
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json")
+                    {
                         continue;
                     }
                     let Ok(raw) = fs::read(&path) else {
@@ -382,7 +388,11 @@ impl AgentAdapter for OpenCodeAdapter {
         Ok(Vec::new())
     }
 
-    fn parse_messages_for_id(&self, path: &Path, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+    fn parse_messages_for_id(
+        &self,
+        path: &Path,
+        session_id: &str,
+    ) -> Result<Vec<NormalizedMessage>> {
         let s = path.to_string_lossy();
         let db_path = if let Some((db_part, _)) = s.rsplit_once('#') {
             if !path.is_file() && Path::new(db_part).is_file() {

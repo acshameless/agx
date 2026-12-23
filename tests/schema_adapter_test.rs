@@ -96,7 +96,10 @@ fn collect_tree(root: &Path, cur: &Path, out: &mut BTreeMap<String, FileSnapshot
     }
 }
 
-fn snapshot_roots(home: &Path, rel_roots: &[&str]) -> BTreeMap<String, BTreeMap<String, FileSnapshot>> {
+fn snapshot_roots(
+    home: &Path,
+    rel_roots: &[&str],
+) -> BTreeMap<String, BTreeMap<String, FileSnapshot>> {
     let mut snaps = BTreeMap::new();
     for rel in rel_roots {
         let root = home.join(rel);
@@ -223,7 +226,10 @@ fn test_open_agent_session_schema_validates_all_five_builtins_and_rejects_invali
     let sessions = discover_all_sessions("host-schema", false, false);
     let agents: HashSet<String> = sessions.iter().map(|s| s.agent.clone()).collect();
     for expected in ["claude-code", "codex", "cline", "kiro", "gemini"] {
-        assert!(agents.contains(expected), "missing built-in agent {expected}");
+        assert!(
+            agents.contains(expected),
+            "missing built-in agent {expected}"
+        );
     }
 
     // Enrich one session with decisions, lessons, and lineage to test optional schema $defs too
@@ -252,12 +258,8 @@ fn test_open_agent_session_schema_validates_all_five_builtins_and_rejects_invali
         // Full session canonical conversion + schema validation
         let canonical_full = session_to_canonical(sess, &msgs, None);
         let val_full = serde_json::to_value(&canonical_full).unwrap();
-        validate_canonical_session(&schema, &val_full).unwrap_or_else(|e| {
-            panic!(
-                "full schema validation failed for {}: {e}",
-                sess.agent
-            )
-        });
+        validate_canonical_session(&schema, &val_full)
+            .unwrap_or_else(|e| panic!("full schema validation failed for {}: {e}", sess.agent));
 
         // Turn-ranged [1, 2] canonical conversion + schema validation
         let canonical_ranged = session_to_canonical(sess, &msgs, Some([1, 2]));
@@ -266,12 +268,8 @@ fn test_open_agent_session_schema_validates_all_five_builtins_and_rejects_invali
         assert_eq!(canonical_ranged.messages[0].turn, 1);
         assert_eq!(canonical_ranged.messages[1].turn, 2);
         let val_ranged = serde_json::to_value(&canonical_ranged).unwrap();
-        validate_canonical_session(&schema, &val_ranged).unwrap_or_else(|e| {
-            panic!(
-                "ranged schema validation failed for {}: {e}",
-                sess.agent
-            )
-        });
+        validate_canonical_session(&schema, &val_ranged)
+            .unwrap_or_else(|e| panic!("ranged schema validation failed for {}: {e}", sess.agent));
     }
 
     // Negative schema validation cases
@@ -323,7 +321,10 @@ fn test_open_agent_session_schema_validates_all_five_builtins_and_rejects_invali
     assert!(validate_canonical_session(&schema, &neg_mtime).is_err());
 
     let after = snapshot_roots(home.path(), &native_roots);
-    assert_eq!(before, after, "built-in discovery/schema must not modify native dirs");
+    assert_eq!(
+        before, after,
+        "built-in discovery/schema must not modify native dirs"
+    );
 }
 
 #[test]

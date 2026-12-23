@@ -18,20 +18,25 @@ pub struct PrAttachment {
 /// Generate a privacy-redacted, GitHub-ready PR Reasoning Attachment Markdown block.
 /// Reviewers see the Summary, Key Decisions, Lessons/Edge Cases, Touched Files, and a
 /// collapsible redacted excerpt of the selected turn range.
-pub fn generate_pr_attachment(
-    session: &Session,
-    turns_spec: Option<&str>,
-) -> Result<PrAttachment> {
+pub fn generate_pr_attachment(session: &Session, turns_spec: Option<&str>) -> Result<PrAttachment> {
+    if session.status == "locked" {
+        return Err(anyhow::anyhow!(
+            "Session {}:{} is E2EE-locked; configure AGX_E2EE_PASSPHRASE or key_file first",
+            session.agent,
+            session.id
+        ));
+    }
     let all_msgs = parse_messages_for_session(session);
     let total_turns = all_msgs.len();
 
     let (selected_msgs, start_turn, range_label) = if let Some(spec) = turns_spec {
         let (start, raw_end) = parse_turn_range(spec)?;
-        let eff_end = if total_turns == 0 {
-            0
-        } else {
-            raw_end.min(total_turns)
-        };
+        if total_turns == 0 || start > total_turns {
+            return Err(anyhow::anyhow!(
+                "Turn range '{spec}' is out of bounds for session with {total_turns} turn(s)"
+            ));
+        }
+        let eff_end = raw_end.min(total_turns);
         let sliced = slice_messages_by_turn_range(&all_msgs, Some([start, eff_end]));
         (
             sliced,
@@ -44,7 +49,12 @@ pub fn generate_pr_attachment(
 
     let is_sliced = turns_spec.is_some();
     let store = load_store();
-    let k = store_key(&session.host, &session.agent, &session.id, session.is_remote);
+    let k = store_key(
+        &session.host,
+        &session.agent,
+        &session.id,
+        session.is_remote,
+    );
     let cached_full = store.get(&k);
     let cached = if is_sliced { None } else { cached_full };
 
@@ -54,8 +64,10 @@ pub fn generate_pr_attachment(
     let raw_summary = cached
         .map(|c| c.summary.as_str())
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| (!is_sliced && !session.summary.trim().is_empty()).then_some(session.summary.as_str()))
-        .unwrap_or_else(|| {
+        .or_else(|| {
+            (!is_sliced && !session.summary.trim().is_empty()).then_some(session.summary.as_str())
+        })
+        .unwrap_or({
             if !offline.summary.is_empty() {
                 offline.summary.as_str()
             } else {
@@ -158,7 +170,11 @@ pub fn generate_pr_attachment(
             let role = m.role.to_uppercase();
             let clean = redact_text(m.text.trim(), &mut stats);
             let excerpt: String = clean.chars().take(480).collect();
-            let ellipsis = if clean.chars().count() > 480 { "…" } else { "" };
+            let ellipsis = if clean.chars().count() > 480 {
+                "…"
+            } else {
+                ""
+            };
             md.push_str(&format!(
                 "**Turn {} ({role})**: {}{ellipsis}\n\n",
                 start_turn + idx,

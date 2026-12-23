@@ -23,7 +23,13 @@ fn extract_user_request(raw: &str) -> String {
 
 fn peek_antigravity_transcript(path: &Path) -> (String, String, String, Vec<String>, Vec<String>) {
     let Ok(raw) = fs::read_to_string(path) else {
-        return (String::new(), String::new(), String::new(), Vec::new(), Vec::new());
+        return (
+            String::new(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     };
     let mut cwd = String::new();
     let mut title = String::new();
@@ -66,7 +72,9 @@ fn peek_antigravity_transcript(path: &Path) -> (String, String, String, Vec<Stri
                                             cwd = parent.to_string_lossy().into_owned();
                                         }
                                     }
-                                    if let Some(base) = Path::new(clean).file_name().and_then(|f| f.to_str()) {
+                                    if let Some(base) =
+                                        Path::new(clean).file_name().and_then(|f| f.to_str())
+                                    {
                                         files.insert(base.to_string());
                                     }
                                 }

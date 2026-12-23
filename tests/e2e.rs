@@ -173,7 +173,11 @@ fn test_redaction_and_blob_trimming() {
 
     let (sanitized, stats) = sanitize_session_content(&raw, false, true);
     assert!(stats.blocked.is_empty());
-    assert!(stats.redacted >= 6, "expected >=6 redacted secrets, got {}", stats.redacted);
+    assert!(
+        stats.redacted >= 6,
+        "expected >=6 redacted secrets, got {}",
+        stats.redacted
+    );
     assert_eq!(stats.omitted_blobs, 1);
     assert_eq!(stats.trimmed_outputs, 1);
     assert!(!sanitized.contains("ghp_1234567890"));
@@ -251,15 +255,23 @@ fn test_env_diff_three_levels_and_cross_agent() {
 
     let diff = compute_env_diff(&src, &dst, &["mcp_postgres_query".to_string()]);
     assert!(
-        diff.critical.iter().any(|c| c.contains("USED_IN_SOURCE_BUT_MISSING_ON_B")),
+        diff.critical
+            .iter()
+            .any(|c| c.contains("USED_IN_SOURCE_BUT_MISSING_ON_B")),
         "expected critical missing used MCP: {:?}",
         diff.critical
     );
-    assert!(diff.critical.iter().any(|c| c.contains("uncommitted changes")));
+    assert!(diff
+        .critical
+        .iter()
+        .any(|c| c.contains("uncommitted changes")));
     assert!(diff.warn.iter().any(|w| w.contains("OS changed")));
     assert!(diff.warn.iter().any(|w| w.contains("Git branch differs")));
     assert!(diff.warn.iter().any(|w| w.contains("Missing Skills")));
-    assert!(diff.info.iter().any(|i| i.contains("Cross-Agent Handoff: claude-code -> codex")));
+    assert!(diff
+        .info
+        .iter()
+        .any(|i| i.contains("Cross-Agent Handoff: claude-code -> codex")));
 }
 
 #[test]
@@ -295,7 +307,10 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
         sessions_a.len(),
         5,
         "Expected 5 sessions (1 per agent, noise filtered), got {:?}",
-        sessions_a.iter().map(|s| (&s.agent, &s.id)).collect::<Vec<_>>()
+        sessions_a
+            .iter()
+            .map(|s| (&s.agent, &s.id))
+            .collect::<Vec<_>>()
     );
 
     let cc_orig_path = home_a.join(".claude/projects/demo-proj/cc-001.jsonl");
@@ -303,7 +318,9 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
 
     // Share ONLY cc-001 (leave rollout-cx-001 and others private)
     let cc_session = sessions_a.iter().find(|s| s.id == "cc-001").unwrap();
-    assert!(cc_session.used_tools.contains(&"mcp_postgres_query".to_string()));
+    assert!(cc_session
+        .used_tools
+        .contains(&"mcp_postgres_query".to_string()));
     assert!(cc_session.touched_files.contains(&"auth.rs".to_string()));
     mark_session_shared(cc_session, true, "linux-a").unwrap();
 
@@ -316,7 +333,8 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     assert_eq!(cc_orig_before, fs::read_to_string(&cc_orig_path).unwrap());
 
     // Verify synced copy redacted secret & .gitignore allowlists ONLY cc-001
-    let synced_msg = sync_repo_dir().join("hosts/linux-a/sessions/claude-code__cc-001/messages.jsonl");
+    let synced_msg =
+        sync_repo_dir().join("hosts/linux-a/sessions/claude-code__cc-001/messages.jsonl");
     let synced_text = fs::read_to_string(&synced_msg).unwrap();
     assert!(!synced_text.contains("ghp_1234567890"));
     assert!(synced_text.contains("[REDACTED:GITHUB_TOKEN:"));
@@ -361,7 +379,10 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     assert!(!parse_messages_for_session(&remote_cc).is_empty());
 
     // Host B shares its own session and pushes (verifying permanent per-host branches coexist)
-    let ki_b = sessions_b.iter().find(|s| !s.is_remote && s.id == "ki-b").unwrap();
+    let ki_b = sessions_b
+        .iter()
+        .find(|s| !s.is_remote && s.id == "ki-b")
+        .unwrap();
     mark_session_shared(ki_b, true, "win-b").unwrap();
     let sessions_b_refreshed = discover_all_sessions("win-b", false, true);
     let rep_b = sync_push(&cfg_b, &sessions_b_refreshed, false).unwrap();
@@ -381,7 +402,8 @@ fn test_five_adapters_two_host_git_sync_and_handoff() {
     // Test PreHandoff hook + Cross-Agent Handoff (claude-code -> codex)
     let hook_path = init_pre_handoff_hook().unwrap();
     assert!(hook_path.is_file());
-    let pack = generate_handoff_pack(&remote_cc, "win-b", "codex", &ws_b.to_string_lossy()).unwrap();
+    let pack =
+        generate_handoff_pack(&remote_cc, "win-b", "codex", &ws_b.to_string_lossy()).unwrap();
     assert!(pack.handoff_md_path.is_file());
     assert!(pack.transcript_md_path.is_file());
     assert!(pack.latest_md_path.is_file());
@@ -438,7 +460,11 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
     save_config(&cfg_a).unwrap();
 
     let sessions_a = discover_all_sessions("mac-a", false, false);
-    let cc_session = sessions_a.iter().find(|s| s.id == "cc-001").unwrap().clone();
+    let cc_session = sessions_a
+        .iter()
+        .find(|s| s.id == "cc-001")
+        .unwrap()
+        .clone();
     mark_session_shared(&cc_session, true, "mac-a").unwrap();
 
     let sessions_a_shared = discover_all_sessions("mac-a", false, false);
@@ -453,7 +479,9 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
     let synced_text = fs::read_to_string(&synced_msg).unwrap();
     assert!(!synced_text.contains("ghp_1234567890"));
     assert!(synced_text.contains("[REDACTED:GITHUB_TOKEN:"));
-    assert!(!shared_folder.join("hosts/mac-a/sessions/codex__rollout-cx-001").exists());
+    assert!(!shared_folder
+        .join("hosts/mac-a/sessions/codex__rollout-cx-001")
+        .exists());
 
     // Host B points to the SAME local/mounted folder, pulls, sees mac-a's remote session, and hands off
     fs::create_dir_all(home_b.join(".kiro/sessions")).unwrap();
@@ -488,11 +516,15 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
         .clone();
     assert_eq!(remote_cc.sync_state, SyncState::Remote);
 
-    let pack = generate_handoff_pack(&remote_cc, "win-b", "codex", &ws_b.to_string_lossy()).unwrap();
+    let pack =
+        generate_handoff_pack(&remote_cc, "win-b", "codex", &ws_b.to_string_lossy()).unwrap();
     assert!(pack.handoff_md_path.is_file());
 
     // Host B pushes its own session -> both hosts coexist cleanly under hosts/mac-a and hosts/win-b
-    let ki_b = sessions_b.iter().find(|s| !s.is_remote && s.id == "ki-local").unwrap();
+    let ki_b = sessions_b
+        .iter()
+        .find(|s| !s.is_remote && s.id == "ki-local")
+        .unwrap();
     mark_session_shared(ki_b, true, "win-b").unwrap();
     let rep_b = sync_push(&cfg_b, &discover_all_sessions("win-b", false, true), false).unwrap();
     assert_eq!(rep_b.pushed_count, 1);
@@ -505,7 +537,9 @@ fn test_local_folder_sync_two_hosts_and_handoff() {
     let rep_un = sync_push(&cfg_a, &discover_all_sessions("mac-a", false, true), false).unwrap();
     assert_eq!(rep_un.unshared_removed, 1);
     assert!(!synced_msg.exists());
-    assert!(home_a.join(".claude/projects/demo-proj/cc-001.jsonl").is_file());
+    assert!(home_a
+        .join(".claude/projects/demo-proj/cc-001.jsonl")
+        .is_file());
 
     if let Some(h) = old_home {
         std::env::set_var("HOME", h);
@@ -545,7 +579,12 @@ fn test_s3_sigv4_signature_deterministic() {
 }
 
 /// Minimal in-process S3/R2-compatible HTTP mock server for testing real SigV4 requests.
-fn spawn_mock_s3_server() -> (String, Arc<Mutex<BTreeMap<String, Vec<u8>>>>, Arc<AtomicBool>) {
+#[allow(clippy::type_complexity)]
+fn spawn_mock_s3_server() -> (
+    String,
+    Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    Arc<AtomicBool>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -639,7 +678,11 @@ fn spawn_mock_s3_server() -> (String, Arc<Mutex<BTreeMap<String, Vec<u8>>>>, Arc
                             if let Some(val) = store_bg.lock().unwrap().get(&key).cloned() {
                                 ("HTTP/1.1 200 OK", val, "application/octet-stream")
                             } else {
-                                ("HTTP/1.1 404 Not Found", b"NoSuchKey".to_vec(), "text/plain")
+                                (
+                                    "HTTP/1.1 404 Not Found",
+                                    b"NoSuchKey".to_vec(),
+                                    "text/plain",
+                                )
                             }
                         }
                         ("DELETE", Some(key)) => {
@@ -694,10 +737,19 @@ fn test_s3_r2_sync_two_hosts_and_unshare() {
     save_config(&cfg_a).unwrap();
 
     let sessions_a = discover_all_sessions("r2-mac", false, false);
-    let cc_session = sessions_a.iter().find(|s| s.id == "cc-001").unwrap().clone();
+    let cc_session = sessions_a
+        .iter()
+        .find(|s| s.id == "cc-001")
+        .unwrap()
+        .clone();
     mark_session_shared(&cc_session, true, "r2-mac").unwrap();
 
-    let rep_a = sync_push(&cfg_a, &discover_all_sessions("r2-mac", false, false), false).unwrap();
+    let rep_a = sync_push(
+        &cfg_a,
+        &discover_all_sessions("r2-mac", false, false),
+        false,
+    )
+    .unwrap();
     assert_eq!(rep_a.backend, "s3");
     assert_eq!(rep_a.pushed_count, 1);
     assert!(rep_a.redacted_total >= 1);
@@ -743,7 +795,10 @@ fn test_s3_r2_sync_two_hosts_and_unshare() {
     save_config(&cfg_b).unwrap();
 
     let pull_msg = sync_pull(&cfg_b).unwrap();
-    assert!(pull_msg.contains("[s3]") && pull_msg.contains("1 remote shared session"), "{pull_msg}");
+    assert!(
+        pull_msg.contains("[s3]") && pull_msg.contains("1 remote shared session"),
+        "{pull_msg}"
+    );
 
     let sessions_b = discover_all_sessions("r2-linux", false, true);
     let remote_cc = sessions_b
@@ -751,13 +806,19 @@ fn test_s3_r2_sync_two_hosts_and_unshare() {
         .find(|s| s.is_remote && s.id == "cc-001")
         .expect("r2-linux should see r2-mac session pulled from S3")
         .clone();
-    let pack = generate_handoff_pack(&remote_cc, "r2-linux", "codex", &ws_b.to_string_lossy()).unwrap();
+    let pack =
+        generate_handoff_pack(&remote_cc, "r2-linux", "codex", &ws_b.to_string_lossy()).unwrap();
     assert!(pack.handoff_md_path.is_file());
 
     // Host A unshares cc-001 -> DELETEs objects from S3, then Host B pulls -> stale cache pruned!
     std::env::set_var("HOME", &home_a);
     mark_session_shared(&cc_session, false, "r2-mac").unwrap();
-    let rep_un = sync_push(&cfg_a, &discover_all_sessions("r2-mac", false, false), false).unwrap();
+    let rep_un = sync_push(
+        &cfg_a,
+        &discover_all_sessions("r2-mac", false, false),
+        false,
+    )
+    .unwrap();
     assert_eq!(rep_un.unshared_removed, 1);
     assert!(!bucket_store
         .lock()
@@ -766,7 +827,10 @@ fn test_s3_r2_sync_two_hosts_and_unshare() {
 
     std::env::set_var("HOME", &home_b);
     let pull_after_unshare = sync_pull(&cfg_b).unwrap();
-    assert!(pull_after_unshare.contains("0 remote shared session"), "{pull_after_unshare}");
+    assert!(
+        pull_after_unshare.contains("0 remote shared session"),
+        "{pull_after_unshare}"
+    );
 
     stop.store(true, Ordering::Relaxed);
     if let Some(h) = old_home {
@@ -844,7 +908,10 @@ fn test_tui_testbackend_all_views_and_responsive_sizes() {
         let buf = term.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("agx"), "header missing at {w}x{h}");
-        assert!(text.contains("Fix OAuth refresh race"), "row missing at {w}x{h}");
+        assert!(
+            text.contains("Fix OAuth refresh race"),
+            "row missing at {w}x{h}"
+        );
     }
 
     // 2. Test / live filter
@@ -862,7 +929,13 @@ fn test_tui_testbackend_all_views_and_responsive_sizes() {
     assert_eq!(app.view, ViewMode::Dirs);
     let mut term = Terminal::new(TestBackend::new(100, 28)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let dir_txt: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    let dir_txt: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
     assert!(dir_txt.contains("Workspaces"));
     app.handle_key(key(KeyCode::Esc));
     assert_eq!(app.view, ViewMode::Sessions);
@@ -871,7 +944,13 @@ fn test_tui_testbackend_all_views_and_responsive_sizes() {
     app.handle_key(key(KeyCode::Char('d')));
     assert_eq!(app.view, ViewMode::Describe);
     term.draw(|f| app.draw(f)).unwrap();
-    let desc_txt: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    let desc_txt: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
     assert!(desc_txt.contains("Describe"));
     app.handle_key(key(KeyCode::Esc));
 
@@ -882,7 +961,13 @@ fn test_tui_testbackend_all_views_and_responsive_sizes() {
     app.handle_key(key(KeyCode::Tab));
     assert_ne!(app.handoff_target_idx, before_idx);
     term.draw(|f| app.draw(f)).unwrap();
-    let ho_txt: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    let ho_txt: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
     assert!(ho_txt.contains("Handoff Pre-flight"));
     app.handle_key(key(KeyCode::Esc));
 
@@ -890,7 +975,13 @@ fn test_tui_testbackend_all_views_and_responsive_sizes() {
     app.handle_key(key(KeyCode::Char('?')));
     assert!(app.show_help);
     term.draw(|f| app.draw(f)).unwrap();
-    let help_txt: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    let help_txt: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
     assert!(help_txt.contains("agx Keybindings"));
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.show_help);

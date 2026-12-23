@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
@@ -22,11 +24,15 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-22.04'
+        run: cargo fmt --all -- --check
 
       - name: Run clippy
         if: matrix.os == 'ubuntu-22.04'
-        run: cargo clippy --all-targets
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run full test suite
-        run: cargo test
+        run: cargo test --all-targets --locked

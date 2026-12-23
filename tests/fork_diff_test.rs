@@ -295,7 +295,14 @@ fn test_fork_branches_diff_timetravel_checkout_and_readonly_native_dirs() {
     assert!(!bad_zero.status.success());
 
     let bad_oob = agx_cmd(home)
-        .args(["fork", "cc-alpha-01", "--from-turn", "99", "--name", "bad99"])
+        .args([
+            "fork",
+            "cc-alpha-01",
+            "--from-turn",
+            "99",
+            "--name",
+            "bad99",
+        ])
         .output()
         .unwrap();
     assert!(!bad_oob.status.success());
@@ -395,10 +402,7 @@ fn test_fork_branches_diff_timetravel_checkout_and_readonly_native_dirs() {
     .unwrap();
 
     // Verify `agx branches --json`
-    let branches_out = agx_cmd(home)
-        .args(["branches", "--json"])
-        .output()
-        .unwrap();
+    let branches_out = agx_cmd(home).args(["branches", "--json"]).output().unwrap();
     assert!(branches_out.status.success());
     let branches: Vec<ForkBranchMeta> = serde_json::from_slice(&branches_out.stdout).unwrap();
     assert_eq!(branches.len(), 2);
@@ -479,7 +483,9 @@ fn test_fork_branches_diff_timetravel_checkout_and_readonly_native_dirs() {
         "expected lesson in right: {:?}",
         diff.lessons_added_right
     );
-    assert!(diff.files_only_left.contains(&"src/ring_pool.rs".to_string()));
+    assert!(diff
+        .files_only_left
+        .contains(&"src/ring_pool.rs".to_string()));
     assert!(diff
         .files_only_right
         .contains(&"src/semaphore_guard.rs".to_string()));
@@ -541,7 +547,8 @@ fn test_fork_branches_diff_timetravel_checkout_and_readonly_native_dirs() {
     // Library API verification: fork from an existing branch + list_branches + load_branch + checkout_branch
     let host_id = sanitize_host_id(&load_config().host_name);
     assert_eq!(host_id, "fork-host");
-    let nested = fork_session("branch-a-codex", 3, "nested-exp", Some("kiro"), None, false).unwrap();
+    let nested =
+        fork_session("branch-a-codex", 3, "nested-exp", Some("kiro"), None, false).unwrap();
     assert_eq!(nested.parent_id, "cc-alpha-01__branch-a-codex");
     assert_eq!(nested.root_session_id, "cc-alpha-01");
     assert_eq!(nested.fork_turn, 3);

@@ -11,6 +11,7 @@ struct CompiledRedactors {
     plain: Vec<(&'static str, Regex)>,
     auth: Regex,
     uri: Regex,
+    env_quoted: Regex,
     env: Regex,
 }
 
@@ -54,6 +55,10 @@ fn redactors() -> &'static CompiledRedactors {
                 r"((?:https?|ftps?|sftp|ssh|smtps?|postgres(?:ql)?|mysql|rediss?|mongodb(?:\+srv)?|amqps?)://(?:[^/\s:@]*:)?)([^/\s:@]+)(@)",
             )
             .expect("uri regex"),
+            env_quoted: Regex::new(
+                r#"(?i)(\b[A-Z0-9_-]*(?:API[-_]?KEY|SECRET[-_]?KEY|SECRET[-_]?ACCESS[-_]?KEY|SECRET|ACCESS[-_]?TOKEN|AUTH[-_]?TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[-_]?KEY|SIGNING[-_]?KEY)[A-Z0-9_-]*["']?\s*[:=]\s*")([^"\r\n]{12,})(")"#,
+            )
+            .expect("env_quoted regex"),
             env: Regex::new(
                 r#"(?i)(\b[A-Z0-9_-]*(?:API[-_]?KEY|SECRET[-_]?KEY|SECRET[-_]?ACCESS[-_]?KEY|SECRET|ACCESS[-_]?TOKEN|AUTH[-_]?TOKEN|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[-_]?KEY|SIGNING[-_]?KEY)[A-Z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"'\\,;{}]{12,})(["']?)"#,
             )
@@ -119,7 +124,12 @@ pub fn redact_text(input: &str, stats: &mut RedactionStats) -> String {
                 return caps[0].to_string();
             }
             stats.redacted += 1;
-            format!("{}{}[REDACTED:AUTH_HEADER:{}]", &caps[1], &caps[2], short_sha(&caps[3]))
+            format!(
+                "{}{}[REDACTED:AUTH_HEADER:{}]",
+                &caps[1],
+                &caps[2],
+                short_sha(&caps[3])
+            )
         })
         .into_owned();
 
@@ -130,7 +140,28 @@ pub fn redact_text(input: &str, stats: &mut RedactionStats) -> String {
                 return caps[0].to_string();
             }
             stats.redacted += 1;
-            format!("{}[REDACTED:URI_CRED:{}]{}", &caps[1], short_sha(&caps[2]), &caps[3])
+            format!(
+                "{}[REDACTED:URI_CRED:{}]{}",
+                &caps[1],
+                short_sha(&caps[2]),
+                &caps[3]
+            )
+        })
+        .into_owned();
+
+    out = rx
+        .env_quoted
+        .replace_all(&out, |caps: &regex::Captures| {
+            if caps[2].starts_with("[REDACTED:") {
+                return caps[0].to_string();
+            }
+            stats.redacted += 1;
+            format!(
+                "{}[REDACTED:ENV_SECRET:{}]{}",
+                &caps[1],
+                short_sha(&caps[2]),
+                &caps[3]
+            )
         })
         .into_owned();
 
@@ -141,7 +172,12 @@ pub fn redact_text(input: &str, stats: &mut RedactionStats) -> String {
                 return caps[0].to_string();
             }
             stats.redacted += 1;
-            format!("{}[REDACTED:ENV_SECRET:{}]{}", &caps[1], short_sha(&caps[2]), &caps[3])
+            format!(
+                "{}[REDACTED:ENV_SECRET:{}]{}",
+                &caps[1],
+                short_sha(&caps[2]),
+                &caps[3]
+            )
         })
         .into_owned();
 
@@ -187,7 +223,8 @@ fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: 
                 let omitted = cleaned.len().saturating_sub(head.len() + tail.len());
                 if omitted > 0 {
                     stats.trimmed_outputs += 1;
-                    cleaned = format!("{head}\n... [TRUNCATED {omitted} bytes for git sync] ...\n{tail}");
+                    cleaned =
+                        format!("{head}\n... [TRUNCATED {omitted} bytes for git sync] ...\n{tail}");
                 }
             }
             Value::String(cleaned)
@@ -208,7 +245,10 @@ fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: 
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_lowercase();
-            let is_tr = in_tool_result || btype == "tool_result" || btype == "function_response" || role == "tool";
+            let is_tr = in_tool_result
+                || btype == "tool_result"
+                || btype == "function_response"
+                || role == "tool";
 
             let mut out = serde_json::Map::new();
             for (k, v) in map {
@@ -257,7 +297,10 @@ fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: 
                             stats.redacted += 1;
                             out.insert(
                                 k.clone(),
-                                Value::String(format!("[REDACTED:JSON_SECRET:{}]", short_sha(trimmed))),
+                                Value::String(format!(
+                                    "[REDACTED:JSON_SECRET:{}]",
+                                    short_sha(trimmed)
+                                )),
                             );
                             continue;
                         }
@@ -272,7 +315,11 @@ fn sanitize_json_value(val: &Value, stats: &mut RedactionStats, in_tool_result: 
 }
 
 /// Sanitize raw `.json` or `.jsonl` session file content for safe GitHub sync.
-pub fn sanitize_session_content(raw: &str, is_jsonl: bool, redact: bool) -> (String, RedactionStats) {
+pub fn sanitize_session_content(
+    raw: &str,
+    is_jsonl: bool,
+    redact: bool,
+) -> (String, RedactionStats) {
     let mut stats = RedactionStats::default();
     let out = if !redact {
         raw.to_string()
@@ -284,7 +331,10 @@ pub fn sanitize_session_content(raw: &str, is_jsonl: bool, redact: bool) -> (Str
             }
             if let Ok(v) = serde_json::from_str::<Value>(line) {
                 let cleaned = sanitize_json_value(&v, &mut stats, false);
-                lines_out.push(serde_json::to_string(&cleaned).unwrap_or_else(|_| redact_text(line, &mut stats)));
+                lines_out.push(
+                    serde_json::to_string(&cleaned)
+                        .unwrap_or_else(|_| redact_text(line, &mut stats)),
+                );
             } else {
                 lines_out.push(redact_text(line, &mut stats));
             }
@@ -292,7 +342,8 @@ pub fn sanitize_session_content(raw: &str, is_jsonl: bool, redact: bool) -> (Str
         lines_out.join("\n") + "\n"
     } else if let Ok(v) = serde_json::from_str::<Value>(raw) {
         let cleaned = sanitize_json_value(&v, &mut stats, false);
-        serde_json::to_string_pretty(&cleaned).unwrap_or_else(|_| redact_text(raw, &mut stats)) + "\n"
+        serde_json::to_string_pretty(&cleaned).unwrap_or_else(|_| redact_text(raw, &mut stats))
+            + "\n"
     } else {
         redact_text(raw, &mut stats)
     };

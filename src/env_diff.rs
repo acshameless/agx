@@ -87,7 +87,11 @@ fn scan_named_items(
                 );
             }
         } else if p.is_file() {
-            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
             if ext == "md" || ext == "txt" {
                 out.insert(
                     name,
@@ -143,7 +147,10 @@ fn scan_mcp_servers_safe() -> BTreeMap<String, McpSafeInfo> {
                 .and_then(|v| v.as_object())
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default();
-            let disabled = obj.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            let disabled = obj
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             out.insert(
                 name.clone(),
                 McpSafeInfo {
@@ -159,8 +166,8 @@ fn scan_mcp_servers_safe() -> BTreeMap<String, McpSafeInfo> {
 
 /// Collect privacy-safe 4-dimension environment fingerprint (names & hashes ONLY, zero secrets).
 pub fn collect_env_fingerprint(host: &str, agent: &str, cwd: &str) -> EnvFingerprint {
-    let target_cwd = if !cwd.is_empty() && Path::new(cwd).exists() {
-        cwd.to_string()
+    let target_cwd = if !cwd.trim().is_empty() {
+        cwd.trim().to_string()
     } else {
         std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
@@ -176,15 +183,30 @@ pub fn collect_env_fingerprint(host: &str, agent: &str, cwd: &str) -> EnvFingerp
         scan_named_items(&home.join(".agents/skills"), "global", true, &mut skills);
         scan_named_items(&home.join(".cline/skills"), "global", true, &mut skills);
         scan_named_items(&home.join(".claude/skills"), "global", true, &mut skills);
-        scan_named_items(&home.join("Documents/Cline/Rules"), "global", false, &mut rules);
-        scan_named_items(&home.join("Documents/Cline/Workflows"), "global", false, &mut workflows);
+        scan_named_items(
+            &home.join("Documents/Cline/Rules"),
+            "global",
+            false,
+            &mut rules,
+        );
+        scan_named_items(
+            &home.join("Documents/Cline/Workflows"),
+            "global",
+            false,
+            &mut workflows,
+        );
     }
     if !target_cwd.is_empty() && Path::new(&target_cwd).exists() {
         let tw = Path::new(&target_cwd);
         scan_named_items(&tw.join(".agents/skills"), "workspace", true, &mut skills);
         scan_named_items(&tw.join(".cline/skills"), "workspace", true, &mut skills);
         scan_named_items(&tw.join(".clinerules"), "workspace", false, &mut rules);
-        scan_named_items(&tw.join(".clinerules/workflows"), "workspace", false, &mut workflows);
+        scan_named_items(
+            &tw.join(".clinerules/workflows"),
+            "workspace",
+            false,
+            &mut workflows,
+        );
         for single_rule in ["CLAUDE.md", "AGENTS.md", ".clinerules"] {
             let rp = tw.join(single_rule);
             if rp.is_file() {
@@ -202,7 +224,11 @@ pub fn collect_env_fingerprint(host: &str, agent: &str, cwd: &str) -> EnvFingerp
     let shell = std::env::var("SHELL")
         .or_else(|_| std::env::var("COMSPEC"))
         .ok()
-        .and_then(|s| Path::new(&s).file_name().map(|f| f.to_string_lossy().into_owned()))
+        .and_then(|s| {
+            Path::new(&s)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+        })
         .unwrap_or_default();
 
     EnvFingerprint {
@@ -222,7 +248,11 @@ pub fn collect_env_fingerprint(host: &str, agent: &str, cwd: &str) -> EnvFingerp
 }
 
 /// Deterministic 3-level Environment Diff between source host/agent and target host/agent.
-pub fn compute_env_diff(src: &EnvFingerprint, dst: &EnvFingerprint, used_tools: &[String]) -> EnvDiff {
+pub fn compute_env_diff(
+    src: &EnvFingerprint,
+    dst: &EnvFingerprint,
+    used_tools: &[String],
+) -> EnvDiff {
     let mut diff = EnvDiff::default();
 
     if !src.agent.is_empty() && !dst.agent.is_empty() && src.agent != dst.agent {
@@ -249,13 +279,19 @@ pub fn compute_env_diff(src: &EnvFingerprint, dst: &EnvFingerprint, used_tools: 
                 src.git.repo_anchor, dst.git.repo_anchor
             ));
         } else {
-            if !src.git.branch.is_empty() && !dst.git.branch.is_empty() && src.git.branch != dst.git.branch {
+            if !src.git.branch.is_empty()
+                && !dst.git.branch.is_empty()
+                && src.git.branch != dst.git.branch
+            {
                 diff.warn.push(format!(
                     "Git branch differs: source={} vs target={}",
                     src.git.branch, dst.git.branch
                 ));
             }
-            if !src.git.commit.is_empty() && !dst.git.commit.is_empty() && src.git.commit != dst.git.commit {
+            if !src.git.commit.is_empty()
+                && !dst.git.commit.is_empty()
+                && src.git.commit != dst.git.commit
+            {
                 diff.warn.push(format!(
                     "Git commit drifted: source={} vs target={} (re-read files before editing)",
                     src.git.commit, dst.git.commit
@@ -293,7 +329,8 @@ pub fn compute_env_diff(src: &EnvFingerprint, dst: &EnvFingerprint, used_tools: 
                 "MCP [{m}] was called in source session but is missing locally [USED_IN_SOURCE_BUT_MISSING_ON_B]"
             ));
         } else {
-            diff.info.push(format!("Source MCP [{m}] not configured locally"));
+            diff.info
+                .push(format!("Source MCP [{m}] not configured locally"));
         }
     }
 
@@ -334,8 +371,10 @@ pub fn compute_env_diff(src: &EnvFingerprint, dst: &EnvFingerprint, used_tools: 
     }
 
     if src.cwd_display != dst.cwd_display {
-        diff.info
-            .push(format!("Path mapping: {} -> {}", src.cwd_display, dst.cwd_display));
+        diff.info.push(format!(
+            "Path mapping: {} -> {}",
+            src.cwd_display, dst.cwd_display
+        ));
     }
 
     diff
@@ -364,11 +403,13 @@ fn collect_git_info(cwd: &str) -> GitInfo {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     };
-    let git_out = |args: &[&str]| -> Option<String> {
-        git_out_raw(args).map(|s| s.trim().to_string())
-    };
+    let git_out =
+        |args: &[&str]| -> Option<String> { git_out_raw(args).map(|s| s.trim().to_string()) };
     if let Some(top) = git_out(&["rev-parse", "--show-toplevel"]) {
-        if let (Ok(top_p), Ok(cur_p)) = (Path::new(&top).canonicalize(), Path::new(cwd).canonicalize()) {
+        if let (Ok(top_p), Ok(cur_p)) = (
+            Path::new(&top).canonicalize(),
+            Path::new(cwd).canonicalize(),
+        ) {
             if let Ok(rel) = cur_p.strip_prefix(&top_p) {
                 let s = rel.to_string_lossy().replace('\\', "/");
                 info.repo_rel_cwd = if s == "." { String::new() } else { s };

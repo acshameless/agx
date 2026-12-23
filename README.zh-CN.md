@@ -14,7 +14,7 @@
   - **`agx init` 一键全生态接入**：自动检测本机已装的主流 Agent（Claude Code、Codex、Cline、Kiro、Gemini、Antigravity、OpenCode、Reasonix、Hermes、Cursor、Windsurf），先做 `.agx.bak` 备份并保留 `0600` 权限，无损注册 `agx mcp` 与生命周期钩子。
 - **双第一入口：人主动操作（TUI）+ Agent 自主调用（MCP）**：
   - **高质感 TUI（`agx`）**：`Context` / `Branches` / `Workspaces` 三视图切换、宽屏右侧实时展示**逐轮对话摘要列表（Turn-by-Turn Summary List）**与 **Decisions / Lessons**、`Ctrl+K` 模糊命令面板、`Ctrl+F` 混合检索浮层与 `H` 跨 Agent 交接预览。
-  - **本地 MCP Server（`agx mcp`）**：通过标准 JSON-RPC 2.0 stdio 暴露 `search_sessions`、`get_handoff`、`read_transcript_range`（默认脱敏）与 `list_branches`，让任意 Agent 自主跨工具精准回忆历史上下文。
+  - **本地 MCP Server（`agx mcp`）**：通过标准 JSON-RPC 2.0 stdio 暴露 7 个工具：`search_sessions`、`get_handoff`、`read_transcript_range`（默认脱敏）、`list_branches`、`list_skills`、`get_skill` 与 `save_memory`，让任意 Agent 自主跨工具精准回忆与沉淀共享上下文。
 - **模型驱动的王牌自动蒸馏 + 逐轮摘要列表**：
   - 开箱即用纯离线兜底；默认推荐通过 `agx config --distiller-preset deepseek`（使用 `deepseek-chat`）或 `agx config --distiller-preset ollama`（本地 Ollama）配置高速模型，每次任务结束自动提取高质量**逐轮对话摘要列表**、`Decisions`、`Lessons`，并支持一键蒸馏可复用的 `SKILL.md` / `RUNBOOK.md`。
   - 所有出站 LLM / 向量请求均先强制脱敏，网络异常自动静默回退离线引擎。
@@ -28,7 +28,7 @@
 ## 快速开始
 
 ```bash
-# 从源码编译并安装到 PATH（Rust 1.80+）
+# 从源码编译并安装到 PATH（Rust 1.88+）
 cargo install --path .
 
 # 1. 自动检测本机已装 Agent，一键无损接入 MCP 与生命周期钩子（写前生成 .agx.bak 备份）

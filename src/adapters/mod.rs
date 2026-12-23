@@ -73,6 +73,18 @@ pub fn open_sqlite_readonly(db_path: &Path) -> Result<Connection> {
         }
         Err(_) => {}
     }
+    // Refuse immutable=1 fallback if an uncheckpointed non-empty WAL exists,
+    // because immutable=1 silently ignores -wal contents and returns stale/missing data.
+    let wal_path = std::path::PathBuf::from(format!("{}-wal", db_path.display()));
+    if let Ok(meta) = fs::metadata(&wal_path) {
+        if meta.len() > 0 {
+            return Err(anyhow::anyhow!(
+                "SQLite database {} has an uncheckpointed WAL ({} bytes); refusing unsafe immutable fallback",
+                db_path.display(),
+                meta.len()
+            ));
+        }
+    }
     let abs = fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf());
     let mut s = abs.to_string_lossy().replace('\\', "/");
     if let Some(stripped) = s.strip_prefix("//?/") {
@@ -103,7 +115,11 @@ pub trait AgentAdapter: Send + Sync {
     fn display_name(&self) -> &str;
     fn discover_sessions(&self, host_id: &str, include_noise: bool) -> Result<Vec<Session>>;
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>>;
-    fn parse_messages_for_id(&self, path: &Path, _session_id: &str) -> Result<Vec<NormalizedMessage>> {
+    fn parse_messages_for_id(
+        &self,
+        path: &Path,
+        _session_id: &str,
+    ) -> Result<Vec<NormalizedMessage>> {
         self.parse_messages(path)
     }
     fn parse_messages_bytes(&self, _bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
@@ -158,10 +174,27 @@ pub fn find_adapter(agent_id: &str) -> Option<Box<dyn AgentAdapter>> {
 pub fn parse_canonical_messages(bytes: &[u8]) -> Option<Vec<NormalizedMessage>> {
     let val: Value = serde_json::from_slice(bytes).ok()?;
     let obj = val.as_object()?;
-    if !obj.get("schema_version").and_then(|v| v.as_str()).is_some()
-        || !obj.get("messages").and_then(|v| v.as_array()).is_some()
-    {
+    let ver = obj.get("schema_version").and_then(|v| v.as_str())?;
+    if ver != crate::model::CANONICAL_SCHEMA_VERSION {
         return None;
+    }
+    let msgs_arr = obj.get("messages").and_then(|v| v.as_array())?;
+    for item in msgs_arr {
+        let mobj = item.as_object()?;
+        let turn_ok = mobj
+            .get("turn")
+            .and_then(|v| v.as_u64())
+            .map(|t| t >= 1)
+            .unwrap_or(false);
+        let role_ok = mobj
+            .get("role")
+            .and_then(|v| v.as_str())
+            .map(|r| !r.is_empty())
+            .unwrap_or(false);
+        let text_ok = mobj.get("text").and_then(|v| v.as_str()).is_some();
+        if !turn_ok || !role_ok || !text_ok {
+            return None;
+        }
     }
     let env: CanonicalMessagesEnvelope = serde_json::from_value(val).ok()?;
     Some(
@@ -189,17 +222,18 @@ pub fn parse_messages_from_bytes(agent: &str, bytes: &[u8]) -> Vec<NormalizedMes
         }
     }
     // Generic fallback for remote or unknown JSON/JSONL formats
-    for fallback in [
+    for msgs in [
         claude_code::ClaudeCodeAdapter.parse_messages_bytes(bytes),
         cline::ClineAdapter.parse_messages_bytes(bytes),
         codex::CodexAdapter.parse_messages_bytes(bytes),
         kiro::KiroAdapter.parse_messages_bytes(bytes),
         gemini::GeminiAdapter.parse_messages_bytes(bytes),
-    ] {
-        if let Ok(msgs) = fallback {
-            if !msgs.is_empty() {
-                return msgs;
-            }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !msgs.is_empty() {
+            return msgs;
         }
     }
     Vec::new()
@@ -321,9 +355,8 @@ pub fn discover_all_sessions(
 pub fn heuristic_summary(session: &Session, msgs: &[NormalizedMessage]) -> String {
     let meaningful = msgs
         .iter()
-        .filter(|m| m.role == "user" && m.text.trim().len() >= 8)
-        .last()
-        .or_else(|| msgs.iter().filter(|m| m.role == "user").last());
+        .rfind(|m| m.role == "user" && m.text.trim().len() >= 8)
+        .or_else(|| msgs.iter().rfind(|m| m.role == "user"));
     let base = meaningful
         .and_then(|m| m.text.lines().find(|l| !l.trim().is_empty()))
         .map(|l| l.trim().chars().take(68).collect::<String>())

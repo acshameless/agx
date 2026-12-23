@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_update)]
 use agx::config::{save_config, AgxConfig, EmbeddingConfig};
 use agx::index::{IndexableDoc, SearchIndex};
 use agx::model::{NormalizedMessage, Session, SyncState};
@@ -56,7 +57,11 @@ fn test_redact_expanded_patterns_case_insensitive_and_redis_uri() {
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n"
     );
     let out = redact_text(input, &mut stats);
-    assert!(stats.redacted >= 7, "Expected >=7 redactions, got {}", stats.redacted);
+    assert!(
+        stats.redacted >= 7,
+        "Expected >=7 redactions, got {}",
+        stats.redacted
+    );
     for forbidden in [
         "my_lowercase_secret_token_123456",
         "supersecretvalue123456",
@@ -66,7 +71,10 @@ fn test_redact_expanded_patterns_case_insensitive_and_redis_uri() {
         "glpat-1234567890abcdefghij",
         "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
     ] {
-        assert!(!out.contains(forbidden), "Secret leaked: {forbidden}\n{out}");
+        assert!(
+            !out.contains(forbidden),
+            "Secret leaked: {forbidden}\n{out}"
+        );
     }
 }
 
@@ -171,9 +179,9 @@ fn test_index_reembeds_automatically_on_provider_switch() {
         }],
     };
 
-    assert_eq!(idx.sync_docs(&[doc.clone()], false).unwrap(), 1);
+    assert_eq!(idx.sync_docs(std::slice::from_ref(&doc), false).unwrap(), 1);
     // Second sync with same offline config -> 0 updates
-    assert_eq!(idx.sync_docs(&[doc.clone()], false).unwrap(), 0);
+    assert_eq!(idx.sync_docs(std::slice::from_ref(&doc), false).unwrap(), 0);
 
     // Switch embedding config to unreachable ollama -> triggers re-embed attempt
     cfg.embedding = EmbeddingConfig {
@@ -240,7 +248,8 @@ fn test_per_turn_summary_list_and_expanded_agx_init() {
         NormalizedMessage {
             role: "user".into(),
             mode: None,
-            text: "Check retry backoff with token ghp_1234567890abcdefghijklmnopqrstuvwxyz1234".into(),
+            text: "Check retry backoff with token ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"
+                .into(),
             tools: vec![],
         },
         NormalizedMessage {

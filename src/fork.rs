@@ -166,7 +166,9 @@ impl From<BranchLookupError> for anyhow::Error {
     }
 }
 
-fn resolve_branch_inner(branch_ref: &str) -> std::result::Result<ForkBranchMeta, BranchLookupError> {
+fn resolve_branch_inner(
+    branch_ref: &str,
+) -> std::result::Result<ForkBranchMeta, BranchLookupError> {
     let target = branch_ref.trim();
     if target.is_empty() {
         return Err(BranchLookupError::NotFound(
@@ -273,7 +275,10 @@ fn write_fork_handoff_pack(
 ) -> Result<HandoffPack> {
     let cfg = load_config();
     let host_id = sanitize_host_id(&cfg.host_name);
-    let sess = branch_to_session(meta, Some(branch_dir(&meta.branch_id).join("messages.json")));
+    let sess = branch_to_session(
+        meta,
+        Some(branch_dir(&meta.branch_id).join("messages.json")),
+    );
 
     let eff_cwd = if !target_cwd.trim().is_empty() {
         target_cwd.to_string()
@@ -290,14 +295,18 @@ fn write_fork_handoff_pack(
     let diff = compute_env_diff(&meta.env_fingerprint, &dst_fp, &meta.used_tools);
     let hook_result = run_pre_handoff_hook(&sess, &eff_agent, &eff_cwd, &diff);
 
-    let out_dir = handoffs_dir().join(crate::handoff::safe_handoff_dir_slug("fork", &meta.branch_id));
+    let out_dir = handoffs_dir().join(crate::handoff::safe_handoff_dir_slug(
+        "fork",
+        &meta.branch_id,
+    ));
     fs::create_dir_all(&out_dir)?;
     let transcript_md_path = out_dir.join("transcript.md");
     let handoff_md_path = out_dir.join("handoff.md");
     let latest_md_path = handoffs_dir().join("latest.md");
 
     let mut redact_stats = crate::redact::RedactionStats::default();
-    let transcript_md = crate::redact::redact_text(&render_indexed_transcript(&sess, msgs), &mut redact_stats);
+    let transcript_md =
+        crate::redact::redact_text(&render_indexed_transcript(&sess, msgs), &mut redact_stats);
     atomic_write_text(&transcript_md_path, &transcript_md)?;
 
     let mut md = String::new();
@@ -394,7 +403,9 @@ fn write_fork_handoff_pack(
         ));
     }
     md.push_str("\n## 5. Instructions for Target Agent\n\n");
-    md.push_str("1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n");
+    md.push_str(
+        "1. Review the `[CRITICAL]` and `[WARN]` items in Section 2 before modifying files.\n",
+    );
     md.push_str("2. Verify current local files on disk (git commit or uncommitted edits may have drifted).\n");
     md.push_str(&format!(
         "3. Read `{}` only for specific turns you need (use the Turn Index table at the top).\n",
@@ -738,12 +749,15 @@ fn resolve_diff_side(ref_str: &str, host_id: &str) -> Result<ResolvedRef> {
             let cached = store.get(&k);
             let decisions = cached.map(|c| c.decisions.clone()).unwrap_or_default();
             let lessons = cached.map(|c| c.lessons.clone()).unwrap_or_default();
-            let env_fp = sess.env_fingerprint.clone().unwrap_or_else(|| EnvFingerprint {
-                host: sess.host.clone(),
-                agent: sess.agent.clone(),
-                cwd_display: sess.cwd.clone(),
-                ..Default::default()
-            });
+            let env_fp = sess
+                .env_fingerprint
+                .clone()
+                .unwrap_or_else(|| EnvFingerprint {
+                    host: sess.host.clone(),
+                    agent: sess.agent.clone(),
+                    cwd_display: sess.cwd.clone(),
+                    ..Default::default()
+                });
             (
                 format!("{}:{}", sess.agent, sess.id),
                 msgs,
@@ -833,7 +847,9 @@ pub fn link_child_session_to_branch(
     };
     let child_key = store_key(host_id, &child.agent, &child.id, child.is_remote);
     update_store(|store| {
-        let entry = store.entry(child_key).or_insert_with(CachedSessionMeta::default);
+        let entry = store
+            .entry(child_key)
+            .or_insert_with(CachedSessionMeta::default);
         entry.lineage = Some(lineage);
         entry.cwd = child.cwd.clone();
         entry.mtime = child.mtime;
@@ -877,7 +893,11 @@ pub fn diff_refs(left_ref: &str, right_ref: &str) -> Result<SessionDiff> {
         .map(|(i, m)| (i + 1, m.clone()))
         .collect();
 
-    let env_diff = compute_env_diff(&left.env_fingerprint, &right.env_fingerprint, &left.used_tools);
+    let env_diff = compute_env_diff(
+        &left.env_fingerprint,
+        &right.env_fingerprint,
+        &left.used_tools,
+    );
 
     Ok(SessionDiff {
         left_ref: left_ref.to_string(),
@@ -963,7 +983,10 @@ mod tests {
         assert_eq!(b1.branch_id, "sess-101__redis-fix");
         assert_eq!(b1.fork_turn, 2);
         assert_eq!(b1.turn_count, 2);
-        assert!(forks_dir().join(&b1.branch_id).join("branch.json").is_file());
+        assert!(forks_dir()
+            .join(&b1.branch_id)
+            .join("branch.json")
+            .is_file());
         assert!(handoffs_dir()
             .join(format!("fork__{}", b1.branch_id))
             .join("handoff.md")
@@ -1039,7 +1062,10 @@ mod tests {
 
         let err = resolve_branch("exp").unwrap_err();
         assert!(err.to_string().contains("Ambiguous"));
-        assert_eq!(resolve_branch(&b1.branch_id).unwrap().branch_id, b1.branch_id);
+        assert_eq!(
+            resolve_branch(&b1.branch_id).unwrap().branch_id,
+            b1.branch_id
+        );
 
         if let Some(h) = old_home {
             std::env::set_var("HOME", h);

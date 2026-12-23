@@ -311,9 +311,77 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
 }
 
 pub fn agx_dir() -> PathBuf {
+    if let Ok(explicit) = std::env::var("AGX_HOME") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".agx")
+}
+
+/// Native agent data roots that agx MUST NEVER overwrite via `export -o`, `pr -o`, or `distill -o`.
+pub fn native_agent_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let Some(home) = dirs::home_dir() else {
+        return roots;
+    };
+    for rel in [
+        ".claude",
+        ".codex",
+        ".cline",
+        ".kiro",
+        ".gemini",
+        ".hermes",
+        ".reasonix",
+        ".antigravity",
+        ".local/share/opencode",
+    ] {
+        roots.push(home.join(rel));
+    }
+    roots
+}
+
+/// Fail-closed guard preventing output commands (`export -o`, `pr -o`, `distill -o`) from
+/// writing into or overwriting any native agent history directory (including through symlinks).
+pub fn assert_safe_output_path(path: &std::path::Path) -> Result<()> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    // Canonicalize the deepest existing ancestor to resolve symlinks on the parent chain.
+    let mut probe = abs.clone();
+    let mut suffix_parts: Vec<std::ffi::OsString> = Vec::new();
+    while !probe.exists() {
+        if let Some(name) = probe.file_name() {
+            suffix_parts.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if !probe.pop() {
+            break;
+        }
+    }
+    let mut resolved = fs::canonicalize(&probe).unwrap_or(probe);
+    for part in suffix_parts.into_iter().rev() {
+        resolved.push(part);
+    }
+
+    for root in native_agent_roots() {
+        let root_canon = fs::canonicalize(&root).unwrap_or(root);
+        if resolved == root_canon || resolved.starts_with(&root_canon) {
+            return Err(anyhow::anyhow!(
+                "Refusing to write output inside read-only native agent directory: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn config_path() -> PathBuf {

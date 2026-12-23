@@ -186,24 +186,91 @@ pub fn list_skills(workspace: Option<&Path>) -> Vec<SkillRecord> {
 
     // 3. Agent-native directories (strictly read-only, symlinks rejected)
     if let Some(home) = dirs::home_dir() {
-        scan_markdown_dir(&home.join(".agents/skills"), "skill", "shared-agents", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".claude/skills"), "skill", "claude-code", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".codex/skills"), "skill", "codex", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".cline/rules"), "rule", "cline", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".gemini/skills"), "skill", "gemini", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".kiro/steering"), "rule", "kiro", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".config/opencode/skills"), "skill", "opencode", &mut out, &mut seen);
-        scan_markdown_dir(&home.join(".cursor/rules"), "rule", "cursor", &mut out, &mut seen);
+        scan_markdown_dir(
+            &home.join(".agents/skills"),
+            "skill",
+            "shared-agents",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".claude/skills"),
+            "skill",
+            "claude-code",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".codex/skills"),
+            "skill",
+            "codex",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".cline/rules"),
+            "rule",
+            "cline",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".gemini/skills"),
+            "skill",
+            "gemini",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".kiro/steering"),
+            "rule",
+            "kiro",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".config/opencode/skills"),
+            "skill",
+            "opencode",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &home.join(".cursor/rules"),
+            "rule",
+            "cursor",
+            &mut out,
+            &mut seen,
+        );
         let claude_md = home.join(".claude/CLAUDE.md");
         if is_safe_regular_file(&claude_md) {
-            push_skill_file(&claude_md, "global-claude-md", "rule", "claude-code", &mut out, &mut seen);
+            push_skill_file(
+                &claude_md,
+                "global-claude-md",
+                "rule",
+                "claude-code",
+                &mut out,
+                &mut seen,
+            );
         }
     }
 
     // 4. Optional workspace-level rules & skills (symlinks rejected)
     if let Some(ws) = workspace {
-        scan_markdown_dir(&ws.join(".agents/skills"), "skill", "workspace", &mut out, &mut seen);
-        scan_markdown_dir(&ws.join(".claude/skills"), "skill", "workspace", &mut out, &mut seen);
+        scan_markdown_dir(
+            &ws.join(".agents/skills"),
+            "skill",
+            "workspace",
+            &mut out,
+            &mut seen,
+        );
+        scan_markdown_dir(
+            &ws.join(".claude/skills"),
+            "skill",
+            "workspace",
+            &mut out,
+            &mut seen,
+        );
         for fname in ["AGENTS.md", "CLAUDE.md", ".cursorrules"] {
             let fp = ws.join(fname);
             if is_safe_regular_file(&fp) {
@@ -226,13 +293,22 @@ pub fn get_skill(name_or_path: &str, workspace: Option<&Path>) -> Result<(SkillR
     let matched = all
         .iter()
         .find(|s| s.name.to_ascii_lowercase() == q || s.path.to_ascii_lowercase() == q)
-        .or_else(|| all.iter().find(|s| s.name.to_ascii_lowercase().starts_with(&q)))
-        .or_else(|| all.iter().find(|s| s.name.to_ascii_lowercase().contains(&q)))
+        .or_else(|| {
+            all.iter()
+                .find(|s| s.name.to_ascii_lowercase().starts_with(&q))
+        })
+        .or_else(|| {
+            all.iter()
+                .find(|s| s.name.to_ascii_lowercase().contains(&q))
+        })
         .ok_or_else(|| anyhow!("No skill/rule/role matching '{name_or_path}'"))?
         .clone();
 
     if !is_safe_regular_file(Path::new(&matched.path)) {
-        return Err(anyhow!("Refusing to read non-regular or symlinked skill file: {}", matched.path));
+        return Err(anyhow!(
+            "Refusing to read non-regular or symlinked skill file: {}",
+            matched.path
+        ));
     }
     let raw = fs::read_to_string(&matched.path)?;
     let mut stats = RedactionStats::default();
@@ -255,12 +331,24 @@ pub fn save_skill(name: &str, kind: &str, content: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// Install a skill from the agx Hub into target agent skill directories (non-destructive copy).
+/// Install a skill from the agx Hub into target agent skill directories.
+/// Validates all targets upfront (no partial installs) and refuses to overwrite existing files
+/// unless `force` is true (in which case a `.agx.bak` backup is created first).
 pub fn install_skill_to_agents(
     name: &str,
     targets: &[String],
     workspace: Option<&Path>,
     dry_run: bool,
+) -> Result<Vec<String>> {
+    install_skill_to_agents_with_force(name, targets, workspace, dry_run, false)
+}
+
+pub fn install_skill_to_agents_with_force(
+    name: &str,
+    targets: &[String],
+    workspace: Option<&Path>,
+    dry_run: bool,
+    force: bool,
 ) -> Result<Vec<String>> {
     let (rec, content) = get_skill(name, workspace)?;
     let slug = sanitize_slug(&rec.name);
@@ -271,7 +359,9 @@ pub fn install_skill_to_agents(
         targets.to_vec()
     };
 
-    let mut installed = Vec::new();
+    // Phase 1: Validate ALL targets and check overwrite guards BEFORE writing anything.
+    let src_canon = fs::canonicalize(&rec.path).ok();
+    let mut resolved_dests: Vec<(PathBuf, bool)> = Vec::with_capacity(effective_targets.len());
     for target in effective_targets {
         let dest = match target.trim().to_ascii_lowercase().as_str() {
             "shared-agents" | "agents" => home.join(".agents/skills").join(&slug).join("SKILL.md"),
@@ -280,16 +370,50 @@ pub fn install_skill_to_agents(
             "cline" => home.join(".cline/rules").join(format!("{slug}.md")),
             "gemini" => home.join(".gemini/skills").join(&slug).join("SKILL.md"),
             "kiro" => home.join(".kiro/steering").join(format!("{slug}.md")),
-            "opencode" => home.join(".config/opencode/skills").join(&slug).join("SKILL.md"),
+            "opencode" => home
+                .join(".config/opencode/skills")
+                .join(&slug)
+                .join("SKILL.md"),
             "cursor" => home.join(".cursor/rules").join(format!("{slug}.md")),
-            "windsurf" => home.join(".codeium/windsurf/memories").join(format!("{slug}.md")),
+            "windsurf" => home
+                .join(".codeium/windsurf/memories")
+                .join(format!("{slug}.md")),
             other => {
                 return Err(anyhow!(
                     "Unsupported skill install target '{other}' (use: shared-agents, claude-code, codex, cline, gemini, kiro, opencode, cursor, windsurf)"
                 ));
             }
         };
+        let is_same_file = src_canon
+            .as_ref()
+            .zip(fs::canonicalize(&dest).ok().as_ref())
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+        if !is_same_file && dest.exists() && !force {
+            return Err(anyhow!(
+                "Refusing to overwrite existing skill file {} (pass --force to backup .agx.bak and overwrite)",
+                dest.display()
+            ));
+        }
+        resolved_dests.push((dest, is_same_file));
+    }
+
+    // Phase 2: All targets validated — apply writes cleanly.
+    let mut installed = Vec::new();
+    for (dest, is_same_file) in resolved_dests {
+        if is_same_file {
+            installed.push(format!("[skipped-same] -> {}", dest.display()));
+            continue;
+        }
         if !dry_run {
+            if dest.exists() && force {
+                let bak = PathBuf::from(format!("{}.agx.bak", dest.display()));
+                if !bak.exists() {
+                    if let Ok(existing) = fs::read(&dest) {
+                        atomic_write_bytes(&bak, &existing)?;
+                    }
+                }
+            }
             atomic_write_bytes(&dest, content.as_bytes())?;
         }
         installed.push(format!(

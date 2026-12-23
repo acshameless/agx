@@ -21,7 +21,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
 
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
@@ -35,26 +34,66 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn seen_e2ee_revisions() -> &'static Mutex<BTreeMap<String, u64>> {
-    static SEEN: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
-    SEEN.get_or_init(|| Mutex::new(BTreeMap::new()))
+fn e2ee_revisions_path() -> PathBuf {
+    crate::config::agx_dir().join("e2ee_revisions.json")
+}
+
+fn load_persisted_e2ee_revisions() -> BTreeMap<String, u64> {
+    fs::read_to_string(e2ee_revisions_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, u64>>(&raw).ok())
+        .unwrap_or_default()
 }
 
 fn check_and_record_e2ee_revision(key: &str, rev: u64, store: &SummaryStore) -> bool {
-    if rev == 0 {
-        return true;
-    }
     let store_seen = store.get(key).map(|c| c.sync_revision).unwrap_or(0);
-    let mut map = seen_e2ee_revisions()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let mem_seen = *map.get(key).unwrap_or(&0);
-    let high_water = store_seen.max(mem_seen);
+    let mut disk_map = load_persisted_e2ee_revisions();
+    let disk_seen = *disk_map.get(key).unwrap_or(&0);
+    let high_water = store_seen.max(disk_seen);
+    if rev == 0 {
+        // Legacy v0.0.5 envelopes (rev=0) are only accepted if we have never observed rev > 0.
+        return high_water == 0;
+    }
     if rev < high_water {
         return false;
     }
-    map.insert(key.to_string(), rev);
+    if rev > disk_seen {
+        disk_map.insert(key.to_string(), rev);
+        if let Ok(payload) = serde_json::to_string_pretty(&disk_map) {
+            let _ = crate::store::atomic_write_bytes(&e2ee_revisions_path(), payload.as_bytes());
+        }
+    }
     true
+}
+
+/// Fail-closed symlink containment check: rejects any symlink along the path from `root` to `target`.
+fn assert_no_symlink_escape(root: &Path, target: &Path) -> Result<()> {
+    let mut cur = PathBuf::new();
+    for comp in target.components() {
+        cur.push(comp);
+        if cur.starts_with(root) {
+            if let Ok(meta) = fs::symlink_metadata(&cur) {
+                if meta.file_type().is_symlink() {
+                    return Err(anyhow!(
+                        "Refusing to follow symlink inside sync directory: {}",
+                        cur.display()
+                    ));
+                }
+            }
+        }
+    }
+    if root.exists() && target.exists() {
+        let root_c = fs::canonicalize(root)?;
+        let target_c = fs::canonicalize(target)?;
+        if target_c != root_c && !target_c.starts_with(&root_c) {
+            return Err(anyhow!(
+                "Sync path {} escapes sync root {}",
+                target.display(),
+                root.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn redact_env_fingerprint(fp: &mut EnvFingerprint, stats: &mut RedactionStats) {
@@ -216,18 +255,20 @@ pub struct SyncStatusInfo {
 }
 
 pub fn session_dir_slug(agent: &str, sid: &str) -> String {
+    let is_safe_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.';
     let clean = |s: &str| -> String {
         s.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                    c
-                } else {
-                    '_'
-                }
-            })
+            .map(|c| if is_safe_char(c) { c } else { '_' })
             .collect()
     };
-    format!("{}__{}", clean(agent), clean(sid))
+    let clean_agent = clean(agent);
+    let clean_sid = clean(sid);
+    if sid.chars().all(is_safe_char) {
+        format!("{clean_agent}__{clean_sid}")
+    } else {
+        let h = &sha256_hex(sid.as_bytes())[..8];
+        format!("{clean_agent}__{clean_sid}__{h}")
+    }
 }
 
 /// Parse 1-based inclusive turn range specifications such as:
@@ -327,7 +368,7 @@ fn build_canonical_envelope(
             .enumerate()
             .map(|(idx, m)| CanonicalMessage {
                 turn: start_turn + idx,
-                role: m.role.clone(),
+                role: crate::schema::normalize_canonical_role(&m.role),
                 mode: m.mode.clone(),
                 text: m.text.clone(),
                 tools: m.tools.clone(),
@@ -358,7 +399,10 @@ fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String> {
 
 fn ensure_git_identity(repo_dir: &Path, host_id: &str) {
     if run_git(repo_dir, &["config", "user.name"]).is_err() {
-        let _ = run_git(repo_dir, &["config", "user.name", &format!("agx-{host_id}")]);
+        let _ = run_git(
+            repo_dir,
+            &["config", "user.name", &format!("agx-{host_id}")],
+        );
     }
     if run_git(repo_dir, &["config", "user.email"]).is_err() {
         let _ = run_git(
@@ -434,7 +478,11 @@ fn validate_git_repo_url(raw: &str) -> Result<&str> {
             "Git sync repository not configured. Run: agx config --repo <git-url> (or use --local-dir <path>)"
         ));
     }
-    if url.starts_with('-') || url.chars().any(|c| c.is_control() || c == '\n' || c == '\r') {
+    if url.starts_with('-')
+        || url
+            .chars()
+            .any(|c| c.is_control() || c == '\n' || c == '\r')
+    {
         return Err(anyhow!("Invalid Git repository URL: `{url}`"));
     }
     Ok(url)
@@ -636,7 +684,32 @@ fn stage_shared_sessions(
         None
     };
 
+    // Fail-closed: if summaries.json has any local `shared == true` session that is missing
+    // from `sessions` (e.g., adapter discovery failure or stale TUI snapshot), protect its slug
+    // and mark `failed_count` so prune NEVER deletes valid remote copies.
+    let provided_local_keys: BTreeSet<String> = shared_sessions
+        .iter()
+        .map(|s| store_key(host_id, &s.agent, &s.id, false))
+        .collect();
+    for (k, entry) in &store {
+        if !entry.shared {
+            continue;
+        }
+        // Local store keys have format "<agent>:<sid>" (2 parts); remote keys have 3 parts.
+        let parts: Vec<&str> = k.splitn(3, ':').collect();
+        if parts.len() == 2 && !provided_local_keys.contains(k) {
+            allowed_slugs.insert(session_dir_slug(parts[0], parts[1]));
+            failed_count += 1;
+        }
+    }
+
     if !dry_run {
+        let sync_root = sessions_dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .unwrap_or(sessions_dir);
+        assert_no_symlink_escape(sync_root, sessions_dir)?;
         fs::create_dir_all(sessions_dir)?;
     }
 
@@ -714,7 +787,8 @@ fn stage_shared_sessions(
             };
 
         // Step 2: Pre-Push secret redaction ALWAYS runs BEFORE encryption (payload + metadata)
-        let (sanitized, mut stats) = sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
+        let (sanitized, mut stats) =
+            sanitize_session_content(&raw_bytes, is_jsonl, cfg.redact_secrets);
         if !stats.blocked.is_empty() {
             failed_count += 1;
             report
@@ -729,11 +803,17 @@ fn stage_shared_sessions(
         let raw_title_src = if is_sliced {
             parsed_msgs_opt
                 .as_deref()
-                .and_then(|m| {
-                    m.iter()
-                        .find(|msg| !msg.text.trim().is_empty())
+                .and_then(|m| m.iter().find(|msg| !msg.text.trim().is_empty()))
+                .map(|msg| {
+                    msg.text
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(120)
+                        .collect::<String>()
                 })
-                .map(|msg| msg.text.lines().next().unwrap_or("").trim().chars().take(120).collect::<String>())
                 .unwrap_or_else(|| format!("{} (trimmed)", s.id))
         } else {
             s.raw_title.clone()
@@ -850,6 +930,7 @@ fn stage_shared_sessions(
         }
 
         let target_dir = sessions_dir.join(&slug);
+        assert_no_symlink_escape(sessions_dir, &target_dir)?;
         fs::create_dir_all(&target_dir)?;
 
         let mut fp = s
@@ -860,7 +941,10 @@ fn stage_shared_sessions(
             redact_env_fingerprint(&mut fp, &mut stats);
         }
 
-        let next_rev = cached.map(|c| c.sync_revision).unwrap_or(0).saturating_add(1);
+        let next_rev = cached
+            .map(|c| c.sync_revision)
+            .unwrap_or(0)
+            .saturating_add(1);
 
         // Step 3: Write encrypted (.agxenc + encrypted_meta) or plaintext using the SAME sanitized metadata DTO
         let meta = if let Some(passphrase) = e2ee_passphrase.as_deref() {
@@ -1138,7 +1222,10 @@ fn sync_pull_s3(cfg: &AgxConfig) -> Result<String> {
         if sanitize_host_id(parts[0]) == cur_host {
             continue;
         }
-        if parts.iter().any(|p| *p == ".." || *p == "." || p.is_empty()) {
+        if parts
+            .iter()
+            .any(|p| *p == ".." || *p == "." || p.is_empty())
+        {
             continue;
         }
         remote_keys_set.insert(rel.to_string());
@@ -1212,7 +1299,8 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
         ..Default::default()
     };
 
-    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
+    let staged =
+        stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
 
     if dry_run {
         report.message = format!(
@@ -1227,7 +1315,10 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
     for slug in &staged.allowed_slugs {
         let local_slug_dir = sessions_dir.join(slug);
         let entries = fs::read_dir(&local_slug_dir).with_context(|| {
-            format!("Failed to read staged session directory {}", local_slug_dir.display())
+            format!(
+                "Failed to read staged session directory {}",
+                local_slug_dir.display()
+            )
         })?;
         let mut files: Vec<(String, PathBuf)> = entries
             .flatten()
@@ -1271,7 +1362,9 @@ fn sync_push_s3(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result<
                 if let Some(rest) = rel.strip_prefix(&prefix_rel) {
                     let parts: Vec<&str> = rest.split('/').collect();
                     if parts.is_empty()
-                        || parts.iter().any(|p| *p == ".." || *p == "." || p.is_empty())
+                        || parts
+                            .iter()
+                            .any(|p| *p == ".." || *p == "." || p.is_empty())
                     {
                         continue;
                     }
@@ -1337,7 +1430,8 @@ fn sync_push_local(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Resu
         ..Default::default()
     };
 
-    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
+    let staged =
+        stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
 
     if dry_run {
         report.message = format!(
@@ -1408,7 +1502,8 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
         ..Default::default()
     };
 
-    let staged = stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
+    let staged =
+        stage_shared_sessions(cfg, &host_id, &sessions_dir, sessions, dry_run, &mut report)?;
 
     if dry_run {
         report.message = format!(
@@ -1499,7 +1594,10 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
             run_git(&repo_dir, &["checkout", "-B", default_branch])?;
         }
         let merge_msg = format!("merge({host_id}): sync from {host_branch}");
-        if let Err(e) = run_git(&repo_dir, &["merge", "--no-ff", "-m", &merge_msg, &host_branch]) {
+        if let Err(e) = run_git(
+            &repo_dir,
+            &["merge", "--no-ff", "-m", &merge_msg, &host_branch],
+        ) {
             let _ = run_git(&repo_dir, &["merge", "--abort"]);
             last_err = e.to_string();
             continue;
@@ -1526,7 +1624,11 @@ fn sync_push_git(cfg: &AgxConfig, sessions: &[Session], dry_run: bool) -> Result
 
     report.message = format!(
         "[git] Pushed {} session(s) via {} -> {} (redacted {} secret(s), omitted {} blob(s))",
-        report.pushed_count, host_branch, default_branch, report.redacted_total, report.omitted_blobs
+        report.pushed_count,
+        host_branch,
+        default_branch,
+        report.redacted_total,
+        report.omitted_blobs
     );
     Ok(report)
 }
@@ -1819,7 +1921,11 @@ mod tests {
 
         let msgs: Vec<NormalizedMessage> = (1..=5)
             .map(|i| NormalizedMessage {
-                role: if i % 2 == 1 { "user".into() } else { "assistant".into() },
+                role: if i % 2 == 1 {
+                    "user".into()
+                } else {
+                    "assistant".into()
+                },
                 mode: None,
                 text: format!("turn {i}"),
                 tools: Vec::new(),
@@ -1918,7 +2024,11 @@ mod tests {
         save_config(&cfg_a).unwrap();
 
         let sessions_a = crate::adapters::discover_all_sessions("host-a", false, false);
-        let s = sessions_a.iter().find(|s| s.id == "cc-e2ee").unwrap().clone();
+        let s = sessions_a
+            .iter()
+            .find(|s| s.id == "cc-e2ee")
+            .unwrap()
+            .clone();
         mark_session_shared_with_range(&s, true, "host-a", Some([2, 3])).unwrap();
 
         let refreshed_a = crate::adapters::discover_all_sessions("host-a", false, false);

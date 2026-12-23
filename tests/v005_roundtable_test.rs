@@ -47,7 +47,6 @@ fn v005_mcp_rejects_unknown_args_and_redacts_handoff_0600() {
     with_isolated_home(|dir| {
         let cfg = McpServerConfig {
             workspace: Some(dir.to_path_buf()),
-            ..Default::default()
         };
         // 1. Unknown argument rejected with -32602
         let bad = handle_jsonrpc_line(
@@ -76,7 +75,12 @@ fn v005_mcp_rejects_unknown_args_and_redacts_handoff_0600() {
         ];
         fs::write(
             &sess_file,
-            lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n",
+            lines
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
         )
         .unwrap();
 
@@ -132,7 +136,12 @@ fn v005_skills_blocks_symlinks_and_installs_to_expanded_agents() {
             assert!(get_skill("CLAUDE.md", Some(dir)).is_err());
         }
 
-        save_skill("wal-rule", "skill", "# WAL Rule\nNever hold write tx across HTTP.\n").unwrap();
+        save_skill(
+            "wal-rule",
+            "skill",
+            "# WAL Rule\nNever hold write tx across HTTP.\n",
+        )
+        .unwrap();
         let installed = install_skill_to_agents(
             "wal-rule",
             &[
@@ -148,7 +157,9 @@ fn v005_skills_blocks_symlinks_and_installs_to_expanded_agents() {
         .unwrap();
         assert_eq!(installed.len(), 5);
         assert!(dir.join(".gemini/skills/wal-rule/SKILL.md").is_file());
-        assert!(dir.join(".config/opencode/skills/wal-rule/SKILL.md").is_file());
+        assert!(dir
+            .join(".config/opencode/skills/wal-rule/SKILL.md")
+            .is_file());
         assert!(dir.join(".cursor/rules/wal-rule.md").is_file());
     });
 }
@@ -175,7 +186,11 @@ fn v005_doctor_recognizes_distiller_preset_and_all_mcp_agents() {
         assert!(dir.join(".gemini/settings.json").is_file());
 
         let report = run_doctor(Some(dir)).unwrap();
-        let dist = report.checks.iter().find(|c| c.category == "distiller").unwrap();
+        let dist = report
+            .checks
+            .iter()
+            .find(|c| c.category == "distiller")
+            .unwrap();
         assert_eq!(dist.status, "ok");
         assert!(dist.detail.contains("deepseek-chat"));
         let mcp = report.checks.iter().find(|c| c.category == "mcp").unwrap();
@@ -240,17 +255,21 @@ fn v005_sync_preserves_remote_distill_and_skips_unchanged_e2ee() {
         .unwrap();
 
         // First push encrypts and writes messages.agxenc
-        let rep1 = sync_push(&cfg, &[s.clone()], false).unwrap();
+        let rep1 = sync_push(&cfg, std::slice::from_ref(&s), false).unwrap();
         assert_eq!(rep1.pushed_count, 1);
-        let enc_file = sync_dir.join("hosts/host-a/sessions/claude-code__cc-e2ee-1/messages.agxenc");
+        let enc_file =
+            sync_dir.join("hosts/host-a/sessions/claude-code__cc-e2ee-1/messages.agxenc");
         let first_cipher = fs::read_to_string(&enc_file).unwrap();
 
         // Second push produces fresh ciphertext (new random nonce + incremented revision) so
         // turn-range narrowing, passphrase rotation, and metadata edits are never silently skipped.
-        let rep2 = sync_push(&cfg, &[s.clone()], false).unwrap();
+        let rep2 = sync_push(&cfg, std::slice::from_ref(&s), false).unwrap();
         assert_eq!(rep2.pushed_count, 1);
         let second_cipher = fs::read_to_string(&enc_file).unwrap();
-        assert_ne!(first_cipher, second_cipher, "E2EE push should emit a fresh nonce/ciphertext");
+        assert_ne!(
+            first_cipher, second_cipher,
+            "E2EE push should emit a fresh nonce/ciphertext"
+        );
 
         // E2EE remote load must NOT leak decrypted distill fields to plaintext summaries.json
         let remote_e2ee = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
@@ -270,10 +289,13 @@ fn v005_sync_preserves_remote_distill_and_skips_unchanged_e2ee() {
         let rep_plain = sync_push(&cfg_plain, &[s], false).unwrap();
         assert_eq!(rep_plain.pushed_count, 1);
 
-        let remote_plain = load_remote_shared_sessions_from(&sync_dir_plain, "host-b", &load_store());
+        let remote_plain =
+            load_remote_shared_sessions_from(&sync_dir_plain, "host-b", &load_store());
         assert_eq!(remote_plain.len(), 1);
         let store_after = load_store();
-        let cached = store_after.get(&rkey).expect("remote plaintext distill cached in store");
+        let cached = store_after
+            .get(&rkey)
+            .expect("remote plaintext distill cached in store");
         assert_eq!(cached.decisions, vec!["Use watch channel"]);
         assert_eq!(cached.lessons, vec!["Check 30s skew"]);
         assert_eq!(cached.turn_summaries, vec!["1. Fix race → RefreshGuard"]);
@@ -325,7 +347,8 @@ fn v005_index_sql_filter_and_stale_pruning() {
         assert_eq!(hits[0].id, "s2");
 
         // Now remove s2 from live docs -> sync_docs must prune ghost row
-        idx.sync_docs(&[make_doc("s1", "claude-code")], false).unwrap();
+        idx.sync_docs(&[make_doc("s1", "claude-code")], false)
+            .unwrap();
         let hits_after = idx
             .search(
                 "oauth refresh",
@@ -337,7 +360,10 @@ fn v005_index_sql_filter_and_stale_pruning() {
                 10,
             )
             .unwrap();
-        assert!(hits_after.is_empty(), "deleted session must be pruned from index");
+        assert!(
+            hits_after.is_empty(),
+            "deleted session must be pruned from index"
+        );
     });
 }
 
@@ -362,6 +388,9 @@ fn v005_hermes_ms_timestamp_and_all_9_builtin_adapters_loaded() {
         let hermes = adapters.iter().find(|a| a.id() == "hermes").unwrap();
         let found = hermes.discover_sessions("h1", false).unwrap();
         assert_eq!(found.len(), 1);
-        assert!(found[0].mtime < 10_000_000_000.0, "ms timestamp should normalize to seconds");
+        assert!(
+            found[0].mtime < 10_000_000_000.0,
+            "ms timestamp should normalize to seconds"
+        );
     });
 }

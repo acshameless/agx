@@ -24,7 +24,10 @@ fn hermes_db_candidates() -> Vec<PathBuf> {
     out
 }
 
-fn parse_hermes_messages_with_conn(conn: &Connection, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+fn parse_hermes_messages_with_conn(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<Vec<NormalizedMessage>> {
     let mut stmt = conn.prepare(
         "SELECT COALESCE(role, ''), COALESCE(content, ''), COALESCE(tool_calls, ''), COALESCE(tool_name, '') \
          FROM messages WHERE session_id = ?1 ORDER BY id ASC",
@@ -131,7 +134,16 @@ impl AgentAdapter for HermesAdapter {
                 } else {
                     msgs.iter()
                         .find(|m| m.role == "user" && !m.text.trim().is_empty())
-                        .map(|m| m.text.lines().next().unwrap_or("").trim().chars().take(100).collect())
+                        .map(|m| {
+                            m.text
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(100)
+                                .collect()
+                        })
                         .unwrap_or_else(|| format!("Hermes session ({sid})"))
                 };
                 let ts_secs = if ts > 1_000_000_000_000.0 {
@@ -140,10 +152,8 @@ impl AgentAdapter for HermesAdapter {
                     ts
                 };
                 let secs = ts_secs as i64;
-                let dt: DateTime<Utc> = Utc
-                    .timestamp_opt(secs, 0)
-                    .single()
-                    .unwrap_or_else(Utc::now);
+                let dt: DateTime<Utc> =
+                    Utc.timestamp_opt(secs, 0).single().unwrap_or_else(Utc::now);
                 let msg_path_with_id = PathBuf::from(format!("{}#{sid}", db_path.display()));
 
                 sessions.push(Session {
@@ -183,7 +193,11 @@ impl AgentAdapter for HermesAdapter {
         Ok(Vec::new())
     }
 
-    fn parse_messages_for_id(&self, path: &Path, session_id: &str) -> Result<Vec<NormalizedMessage>> {
+    fn parse_messages_for_id(
+        &self,
+        path: &Path,
+        session_id: &str,
+    ) -> Result<Vec<NormalizedMessage>> {
         let s = path.to_string_lossy();
         let db_path = if let Some((db_part, _)) = s.rsplit_once('#') {
             if !path.is_file() && Path::new(db_part).is_file() {
@@ -202,7 +216,12 @@ impl AgentAdapter for HermesAdapter {
     }
 
     fn resume_command(&self, session_id: &str, _cwd: &str) -> Vec<String> {
-        vec!["hermes".into(), "chat".into(), "--resume".into(), session_id.into()]
+        vec![
+            "hermes".into(),
+            "chat".into(),
+            "--resume".into(),
+            session_id.into(),
+        ]
     }
 
     fn interactive_launch_command(&self) -> Vec<String> {

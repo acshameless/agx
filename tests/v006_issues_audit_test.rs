@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default, clippy::needless_update)]
 use agx::config::{handoffs_dir, load_config_checked, redact_url_userinfo, save_config, AgxConfig};
 use agx::fork::fork_session;
 use agx::handoff::safe_handoff_dir_slug;
@@ -128,8 +129,14 @@ fn v006_e2ee_narrow_range_rotation_mixmatch_and_routing_invariant() {
 
         let dec = String::from_utf8(decrypt_session_payload(&remote_v2[0], None).unwrap()).unwrap();
         assert!(dec.contains("TURN2_SAFE_MARKER"));
-        assert!(!dec.contains("TURN1_PRIVATE_MARKER"), "narrowed E2EE must exclude turn 1");
-        assert!(!dec.contains("TURN3_PRIVATE_MARKER"), "narrowed E2EE must exclude turn 3");
+        assert!(
+            !dec.contains("TURN1_PRIVATE_MARKER"),
+            "narrowed E2EE must exclude turn 1"
+        );
+        assert!(
+            !dec.contains("TURN3_PRIVATE_MARKER"),
+            "narrowed E2EE must exclude turn 3"
+        );
 
         // 3. Mix-and-match attack: replace messages.agxenc with older ciphertext while keeping new meta.json (R4-1)
         let new_enc = fs::read_to_string(sess_dir.join("messages.agxenc")).unwrap();
@@ -157,7 +164,10 @@ fn v006_e2ee_narrow_range_rotation_mixmatch_and_routing_invariant() {
         sync_push(&cfg, std::slice::from_ref(&s), false).unwrap();
         std::env::set_var(pass_env, "pass-v1-strong");
         let with_old_key = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
-        assert_eq!(with_old_key[0].status, "locked", "old passphrase must not unlock rotated E2EE");
+        assert_eq!(
+            with_old_key[0].status, "locked",
+            "old passphrase must not unlock rotated E2EE"
+        );
         std::env::set_var(pass_env, "pass-v2-rotated");
         let with_new_key = load_remote_shared_sessions_from(&sync_dir, "host-b", &load_store());
         assert_eq!(with_new_key[0].status, "remote");
@@ -166,7 +176,11 @@ fn v006_e2ee_narrow_range_rotation_mixmatch_and_routing_invariant() {
         let mut meta_val: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(sess_dir.join("meta.json")).unwrap()).unwrap();
         meta_val["messages_file"] = json!("messages.json");
-        fs::write(sess_dir.join("messages.json"), r#"[{"role":"user","text":"forged"}]"#).unwrap();
+        fs::write(
+            sess_dir.join("messages.json"),
+            r#"[{"role":"user","text":"forged"}]"#,
+        )
+        .unwrap();
         fs::write(
             sess_dir.join("meta.json"),
             serde_json::to_string_pretty(&meta_val).unwrap(),
@@ -247,7 +261,10 @@ fn v006_pr_slice_hides_full_cached_decisions_and_fork_redacts_handoff() {
         let ho_md = fs::read_to_string(ho_dir.join("handoff.md")).unwrap();
         let tr_md = fs::read_to_string(ho_dir.join("transcript.md")).unwrap();
         assert!(!ho_md.contains(secret), "fork handoff.md must be redacted");
-        assert!(!tr_md.contains(secret), "fork transcript.md must be redacted");
+        assert!(
+            !tr_md.contains(secret),
+            "fork transcript.md must be redacted"
+        );
     });
 }
 
@@ -369,12 +386,18 @@ fn v006_sync_fail_closed_preserves_remote_on_failure_and_corrupt_store() {
         fs::remove_file(&msg_path).unwrap();
         let rep = sync_push(&cfg, std::slice::from_ref(&s), false).unwrap();
         assert_eq!(rep.unshared_removed, 0);
-        assert!(remote_meta.is_file(), "existing remote copy must be preserved on read error");
+        assert!(
+            remote_meta.is_file(),
+            "existing remote copy must be preserved on read error"
+        );
 
         // 2. Corrupted summaries.json must fail-closed with Err (never prune remote)
         fs::write(dir.join(".agx/summaries.json"), "{not-valid-json").unwrap();
         assert!(sync_push(&cfg, &[], false).is_err());
-        assert!(remote_meta.is_file(), "remote copy must survive corrupted store");
+        assert!(
+            remote_meta.is_file(),
+            "remote copy must survive corrupted store"
+        );
     });
 }
 
@@ -469,7 +492,10 @@ fn v006_hooks_sibling_cwd_redact_patterns_index_force_and_config_checked() {
         let gone_hits = idx
             .search("quasar", SearchMode::Bm25, &SearchFilter::default(), 10)
             .unwrap();
-        assert!(gone_hits.is_empty(), "force=true must still prune deleted sessions");
+        assert!(
+            gone_hits.is_empty(),
+            "force=true must still prune deleted sessions"
+        );
 
         // 4. config.rs load_config_checked + URL userinfo redaction (S16, N3)
         assert_eq!(

@@ -3,7 +3,7 @@
 ## 1. Core Design Invariants
 1. **Strictly Read-Only on Native Agent Session Histories & Databases**: `agx` NEVER creates, mutates, or deletes native session histories or databases under `~/.claude`, `~/.codex`, `~/.cline`, `~/.kiro`, `~/.gemini`, `~/.hermes`, `~/.local/share/opencode`, or any declarative/plugin adapter discovery root. All `agx` state (`config.json`, `summaries.json`, `index.db`, `forks/`, `adapters/`, `hook-queue/`, `distilled/`, `handoffs/`, `sync-repo/`, `s3-cache/`) lives exclusively under `~/.agx/`. Native agent config or skill directories are ONLY written when you explicitly run `agx init` (wiring MCP/hooks with `.agx.bak` backups) or `agx skills install` (explicitly copying a skill).
 2. **Offline-First & Zero-Network Default**: Full-text BM25 + semantic indexing/search, knowledge distillation, lifecycle hook processing, fork/diff, and the local MCP server operate with zero network calls by default. Outbound network calls occur only when you explicitly configure non-offline `distiller.mode` (`openai` / `ollama` / `http`), non-offline `embedding.mode` (`openai` / `ollama`), or invoke `s3`/`git` sync commands.
-3. **Single Static Binary**: Pure Rust (`ratatui` + `crossterm` + `rusqlite` bundled with FTS5 + `chacha20poly1305` + `argon2`), with no Node/Python/database runtime required (the optional `git` sync backend shells out to the local `git` CLI).
+3. **Single Self-Contained Binary**: Pure Rust (`ratatui` + `crossterm` + `rusqlite` bundled with FTS5 + `chacha20poly1305` + `argon2`), with no Node/Python/database runtime required (the optional `git` sync backend shells out to the local `git` CLI).
 4. **Cross-Machine & Cross-Agent First**: Every session is normalized into an agent-agnostic `Session` + `NormalizedMessage` model backed by the Open Agent Session JSON Schema v1 (`docs/schemas/agent-session.v1.schema.json`).
 
 ---
@@ -25,6 +25,8 @@
   - `get_handoff`: renders `EnvDiff`, distilled decisions/lessons, and turn-scoped conversation tail (writes `~/.agx/handoffs/` only when `write_files: true`).
   - `read_transcript_range`: 1-based inclusive `[start_turn, end_turn]` slice with optional Pre-Push secret redaction and `max_chars_per_turn` truncation.
   - `list_branches`: lists forked branches under `~/.agx/forks/`.
+  - `list_skills` / `get_skill`: lists and reads redacted skills, rules, and roles across the hub and workspace.
+  - `save_memory`: saves redacted summaries, decisions, lessons, and tags into `~/.agx/summaries.json`.
 
 ### 2.3 Lifecycle Hooks & Offline Auto-Distillation (`src/hooks.rs`, `src/distill.rs`)
 - CLI entrypoints for Claude Code (`Stop`/`SessionEnd`), Cline (`TaskComplete`), and Codex (`stop`/`notify`), plus `agx hook snippet <agent>` and `agx hook status`.

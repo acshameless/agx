@@ -131,6 +131,9 @@ pub struct DirGroup {
 pub struct SearchHitRow {
     pub session_id: String,
     pub agent: String,
+    pub host: String,
+    pub is_remote: bool,
+    pub is_fork: bool,
     pub summary: String,
     pub snippet: String,
     pub score: f64,
@@ -144,20 +147,76 @@ struct PaletteAction {
 }
 
 const PALETTE_ACTIONS: &[PaletteAction] = &[
-    PaletteAction { id: "view_context", label: "View: Context Stream", shortcut: "1" },
-    PaletteAction { id: "view_branches", label: "View: Branches & Lineage Tree", shortcut: "2 / b" },
-    PaletteAction { id: "view_dirs", label: "View: Workspaces", shortcut: "3 / p" },
-    PaletteAction { id: "hybrid_search", label: "Search: Offline Hybrid Search (BM25 + Semantic)", shortcut: "Ctrl+F" },
-    PaletteAction { id: "handoff", label: "Action: Cross-Agent Handoff Pre-flight", shortcut: "H" },
-    PaletteAction { id: "describe", label: "Action: Full Context Inspector", shortcut: "d" },
-    PaletteAction { id: "toggle_preview", label: "Layout: Toggle Inspector Split Pane", shortcut: "v" },
-    PaletteAction { id: "toggle_share", label: "Sync: Toggle Shared Opt-in", shortcut: "S" },
-    PaletteAction { id: "toggle_pin", label: "Context: Toggle Favorite Pin", shortcut: "f" },
-    PaletteAction { id: "sync_pull", label: "Sync: Pull from Active Backend", shortcut: ":pull" },
-    PaletteAction { id: "sync_push", label: "Sync: Push Shared Contexts", shortcut: ":push" },
-    PaletteAction { id: "cycle_agent", label: "Filter: Cycle Agent", shortcut: "t" },
-    PaletteAction { id: "clear_filters", label: "Filter: Clear All Filters", shortcut: "Esc" },
-    PaletteAction { id: "quit", label: "Quit agx", shortcut: "q" },
+    PaletteAction {
+        id: "view_context",
+        label: "View: Context Stream",
+        shortcut: "1",
+    },
+    PaletteAction {
+        id: "view_branches",
+        label: "View: Branches & Lineage Tree",
+        shortcut: "2 / b",
+    },
+    PaletteAction {
+        id: "view_dirs",
+        label: "View: Workspaces",
+        shortcut: "3 / p",
+    },
+    PaletteAction {
+        id: "hybrid_search",
+        label: "Search: Offline Hybrid Search (BM25 + Semantic)",
+        shortcut: "Ctrl+F",
+    },
+    PaletteAction {
+        id: "handoff",
+        label: "Action: Cross-Agent Handoff Pre-flight",
+        shortcut: "H",
+    },
+    PaletteAction {
+        id: "describe",
+        label: "Action: Full Context Inspector",
+        shortcut: "d",
+    },
+    PaletteAction {
+        id: "toggle_preview",
+        label: "Layout: Toggle Inspector Split Pane",
+        shortcut: "v",
+    },
+    PaletteAction {
+        id: "toggle_share",
+        label: "Sync: Toggle Shared Opt-in",
+        shortcut: "S",
+    },
+    PaletteAction {
+        id: "toggle_pin",
+        label: "Context: Toggle Favorite Pin",
+        shortcut: "f",
+    },
+    PaletteAction {
+        id: "sync_pull",
+        label: "Sync: Pull from Active Backend",
+        shortcut: ":pull",
+    },
+    PaletteAction {
+        id: "sync_push",
+        label: "Sync: Push Shared Contexts",
+        shortcut: ":push",
+    },
+    PaletteAction {
+        id: "cycle_agent",
+        label: "Filter: Cycle Agent",
+        shortcut: "t",
+    },
+    PaletteAction {
+        id: "clear_filters",
+        label: "Filter: Clear All Filters",
+        shortcut: "Esc",
+    },
+    PaletteAction {
+        id: "quit",
+        label: "Quit agx",
+        shortcut: "q",
+    },
 ];
 
 pub struct TuiApp {
@@ -175,6 +234,7 @@ pub struct TuiApp {
     pub filter_text: String,
     pub command_text: String,
     pub rename_text: String,
+    pub rename_target_key: Option<String>,
     pub scope_filter: ScopeFilter,
     pub agent_filter_idx: usize,
     pub cwd_filter: Option<String>,
@@ -233,6 +293,7 @@ impl TuiApp {
             filter_text: initial_filter,
             command_text: String::new(),
             rename_text: String::new(),
+            rename_target_key: None,
             scope_filter: ScopeFilter::All,
             agent_filter_idx: 0,
             cwd_filter: initial_cwd,
@@ -304,13 +365,15 @@ impl TuiApp {
         }
         let mut groups: Vec<DirGroup> = map
             .into_iter()
-            .map(|(cwd, (count, shared_count, agents, latest_updated))| DirGroup {
-                cwd,
-                count,
-                shared_count,
-                agents: agents.into_iter().collect(),
-                latest_updated,
-            })
+            .map(
+                |(cwd, (count, shared_count, agents, latest_updated))| DirGroup {
+                    cwd,
+                    count,
+                    shared_count,
+                    agents: agents.into_iter().collect(),
+                    latest_updated,
+                },
+            )
             .collect();
         groups.sort_by(|a, b| b.latest_updated.cmp(&a.latest_updated));
         self.dirs = groups;
@@ -427,7 +490,10 @@ impl TuiApp {
         self.handoff_target_cwd = auto_match_local_cwd(&s, &fallback_cwd);
         self.recompute_handoff_diff(&s);
         self.view = ViewMode::Handoff;
-        self.set_status("Handoff Pre-flight: Tab to switch target agent, Enter to launch", false);
+        self.set_status(
+            "Handoff Pre-flight: Tab to switch target agent, Enter to launch",
+            false,
+        );
     }
 
     fn recompute_handoff_diff(&mut self, session: &Session) {
@@ -554,13 +620,16 @@ impl TuiApp {
 
     fn filtered_palette_actions(&self) -> Vec<PaletteAction> {
         let q = self.palette_query.trim().to_lowercase();
-        if q.is_empty() {
-            return PALETTE_ACTIONS.to_vec();
-        }
+        let session_only =
+            |id: &str| matches!(id, "handoff" | "describe" | "toggle_share" | "toggle_pin");
         PALETTE_ACTIONS
             .iter()
             .copied()
+            .filter(|a| self.view == ViewMode::Sessions || !session_only(a.id))
             .filter(|a| {
+                if q.is_empty() {
+                    return true;
+                }
                 let hay = format!("{} {} {}", a.label, a.shortcut, a.id).to_lowercase();
                 q.split_whitespace().all(|tok| hay.contains(tok))
             })
@@ -644,15 +713,18 @@ impl TuiApp {
             }
             "toggle_preview" => self.show_preview = !self.show_preview,
             "toggle_share" => {
-                return self.handle_sessions_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE));
+                return self
+                    .handle_sessions_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE));
             }
             "toggle_pin" => {
-                return self.handle_sessions_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+                return self
+                    .handle_sessions_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
             }
             "sync_pull" => return self.execute_command("pull"),
             "sync_push" => return self.execute_command("push"),
             "cycle_agent" => {
-                return self.handle_sessions_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+                return self
+                    .handle_sessions_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
             }
             "clear_filters" => return self.execute_command("all"),
             "quit" => return Some(TuiAction::Quit),
@@ -690,6 +762,9 @@ impl TuiApp {
                         SearchHitRow {
                             session_id: h.id,
                             agent: h.agent,
+                            host: h.host,
+                            is_remote: h.is_remote,
+                            is_fork: h.is_fork,
                             summary,
                             snippet,
                             score: h.score,
@@ -714,10 +789,9 @@ impl TuiApp {
             }
             KeyCode::Up | KeyCode::BackTab => {
                 if !self.search_overlay_hits.is_empty() {
-                    self.search_overlay_idx = (self.search_overlay_idx
-                        + self.search_overlay_hits.len()
-                        - 1)
-                        % self.search_overlay_hits.len();
+                    self.search_overlay_idx =
+                        (self.search_overlay_idx + self.search_overlay_hits.len() - 1)
+                            % self.search_overlay_hits.len();
                 }
             }
             KeyCode::Backspace => {
@@ -732,8 +806,35 @@ impl TuiApp {
                 if self.search_overlay_hits.is_empty() {
                     self.run_overlay_hybrid_search();
                 }
-                if let Some(hit) = self.search_overlay_hits.get(self.search_overlay_idx).cloned() {
+                if let Some(hit) = self
+                    .search_overlay_hits
+                    .get(self.search_overlay_idx)
+                    .cloned()
+                {
                     self.show_search_overlay = false;
+                    if hit.is_fork {
+                        self.open_branches_view();
+                        if let Some(pos) = self
+                            .branches
+                            .iter()
+                            .position(|b| b.branch_id == hit.session_id)
+                        {
+                            self.branch_state.select(Some(pos));
+                            self.set_status(
+                                format!(
+                                    "Jumped to branch {} (hybrid score {:.2})",
+                                    hit.session_id, hit.score
+                                ),
+                                false,
+                            );
+                        } else {
+                            self.set_status(
+                                format!("Branch {} not found in ~/.agx/forks/", hit.session_id),
+                                true,
+                            );
+                        }
+                        return None;
+                    }
                     self.view = ViewMode::Sessions;
                     self.filter_text.clear();
                     self.cwd_filter = None;
@@ -744,13 +845,21 @@ impl TuiApp {
                     if let Some(pos) = self.filtered_indices.iter().position(|&idx| {
                         self.all_sessions
                             .get(idx)
-                            .map(|s| s.id == hit.session_id)
+                            .map(|s| {
+                                s.id == hit.session_id
+                                    && s.agent == hit.agent
+                                    && s.host == hit.host
+                                    && s.is_remote == hit.is_remote
+                            })
                             .unwrap_or(false)
                     }) {
                         self.table_state.select(Some(pos));
                         self.refresh_preview_cache();
                         self.set_status(
-                            format!("Jumped to {} (hybrid score {:.2})", hit.session_id, hit.score),
+                            format!(
+                                "Jumped to {}:{} (hybrid score {:.2})",
+                                hit.agent, hit.session_id, hit.score
+                            ),
                             false,
                         );
                     }
@@ -812,9 +921,7 @@ impl TuiApp {
 
     fn execute_command(&mut self, cmd: &str) -> Option<TuiAction> {
         let parts: Vec<&str> = cmd.split_whitespace().collect();
-        let Some(&head) = parts.first() else {
-            return None;
-        };
+        let &head = parts.first()?;
         match head.to_lowercase().as_str() {
             "q" | "quit" | "exit" => return Some(TuiAction::Quit),
             "all" => {
@@ -871,13 +978,17 @@ impl TuiApp {
                 }
                 Err(e) => self.set_status(format!("Pull failed: {e}"), true),
             },
-            "push" => match sync_push(&self.cfg, &self.all_sessions, false) {
-                Ok(rep) => {
-                    self.reload_sessions();
-                    self.set_status(rep.message, false);
+            "push" => {
+                // Reload latest sessions & store state before push so stale TUI snapshots never prune newly shared sessions.
+                self.reload_sessions();
+                match sync_push(&self.cfg, &self.all_sessions, false) {
+                    Ok(rep) => {
+                        self.reload_sessions();
+                        self.set_status(rep.message, false);
+                    }
+                    Err(e) => self.set_status(format!("Push failed: {e}"), true),
                 }
-                Err(e) => self.set_status(format!("Push failed: {e}"), true),
-            },
+            }
             "search" => {
                 let query = parts[1..].join(" ");
                 if query.trim().is_empty() {
@@ -957,6 +1068,7 @@ impl TuiApp {
         match key.code {
             KeyCode::Esc => {
                 self.rename_text.clear();
+                self.rename_target_key = None;
                 self.input_mode = InputMode::Normal;
             }
             KeyCode::Backspace => {
@@ -968,8 +1080,17 @@ impl TuiApp {
             KeyCode::Enter => {
                 let raw = self.rename_text.trim().to_string();
                 self.rename_text.clear();
+                let bound_key = self.rename_target_key.take();
                 self.input_mode = InputMode::Normal;
-                if let Some(s) = self.selected_session().cloned() {
+                let target_idx = bound_key.as_deref().and_then(|bk| {
+                    self.all_sessions
+                        .iter()
+                        .position(|s| store_key(&s.host, &s.agent, &s.id, s.is_remote) == bk)
+                });
+                let session_opt = target_idx
+                    .and_then(|i| self.all_sessions.get(i).cloned())
+                    .or_else(|| self.selected_session().cloned());
+                if let Some(s) = session_opt {
                     let mut tags = Vec::new();
                     let mut words = Vec::new();
                     for tok in raw.split_whitespace() {
@@ -1001,16 +1122,18 @@ impl TuiApp {
                         entry.updated_at = Utc::now().to_rfc3339();
                     }) {
                         Ok(_) => {
-                            // Update in-memory immediately
-                            if let Some(row) = self.table_state.selected() {
-                                if let Some(&idx) = self.filtered_indices.get(row) {
-                                    if let Some(target) = self.all_sessions.get_mut(idx) {
-                                        if !summary.is_empty() {
-                                            target.summary = summary;
-                                        }
-                                        if !tags.is_empty() {
-                                            target.tags = tags;
-                                        }
+                            // Update the bound in-memory session immediately
+                            if let Some(idx) = target_idx.or_else(|| {
+                                self.table_state
+                                    .selected()
+                                    .and_then(|row| self.filtered_indices.get(row).copied())
+                            }) {
+                                if let Some(target) = self.all_sessions.get_mut(idx) {
+                                    if !summary.is_empty() {
+                                        target.summary = summary;
+                                    }
+                                    if !tags.is_empty() {
+                                        target.tags = tags;
                                     }
                                 }
                             }
@@ -1082,7 +1205,8 @@ impl TuiApp {
             }
             KeyCode::Char('G') => {
                 if !self.filtered_indices.is_empty() {
-                    self.table_state.select(Some(self.filtered_indices.len() - 1));
+                    self.table_state
+                        .select(Some(self.filtered_indices.len() - 1));
                     self.refresh_preview_cache();
                 }
             }
@@ -1111,11 +1235,27 @@ impl TuiApp {
                 }
             }
             KeyCode::Char('H') => {
-                self.open_handoff_view();
+                if self
+                    .selected_session()
+                    .map(|s| s.status == "locked")
+                    .unwrap_or(false)
+                {
+                    self.set_status(
+                        "Session is E2EE-locked; configure AGX_E2EE_PASSPHRASE first",
+                        true,
+                    );
+                } else {
+                    self.open_handoff_view();
+                }
             }
             KeyCode::Enter => {
                 if let Some(s) = self.selected_session().cloned() {
-                    if s.is_remote {
+                    if s.status == "locked" {
+                        self.set_status(
+                            "Session is E2EE-locked; configure AGX_E2EE_PASSPHRASE first",
+                            true,
+                        );
+                    } else if s.is_remote {
                         self.open_handoff_view();
                     } else {
                         return Some(TuiAction::ResumeLocal(s));
@@ -1135,11 +1275,13 @@ impl TuiApp {
                         .map(|t| format!("#{t}"))
                         .collect::<Vec<_>>()
                         .join(" ");
+                    let bound_key = store_key(&s.host, &s.agent, &s.id, s.is_remote);
                     self.rename_text = if tags.is_empty() {
                         cur
                     } else {
                         format!("{cur} {tags}")
                     };
+                    self.rename_target_key = Some(bound_key);
                     self.input_mode = InputMode::Rename;
                 }
             }
@@ -1149,26 +1291,31 @@ impl TuiApp {
                     let k = store_key(&s.host, &s.agent, &s.id, s.is_remote);
                     let s_cwd = s.cwd.clone();
                     let s_mtime = s.mtime;
-                    if update_store(|store| {
+                    match update_store(|store| {
                         let entry = store.entry(k).or_insert_with(CachedSessionMeta::default);
                         entry.favorite = next_fav;
                         entry.cwd = s_cwd;
                         entry.mtime = s_mtime;
                         entry.updated_at = Utc::now().to_rfc3339();
-                    })
-                    .is_ok()
-                    {
-                        if let Some(row) = self.table_state.selected() {
-                            if let Some(&idx) = self.filtered_indices.get(row) {
-                                if let Some(target) = self.all_sessions.get_mut(idx) {
-                                    target.favorite = next_fav;
+                    }) {
+                        Ok(_) => {
+                            if let Some(row) = self.table_state.selected() {
+                                if let Some(&idx) = self.filtered_indices.get(row) {
+                                    if let Some(target) = self.all_sessions.get_mut(idx) {
+                                        target.favorite = next_fav;
+                                    }
                                 }
                             }
+                            self.set_status(
+                                if next_fav {
+                                    "Pinned to favorites ★"
+                                } else {
+                                    "Unpinned favorite"
+                                },
+                                false,
+                            );
                         }
-                        self.set_status(
-                            if next_fav { "Pinned to favorites ★" } else { "Unpinned favorite" },
-                            false,
-                        );
+                        Err(e) => self.set_status(format!("Save favorite failed: {e}"), true),
                     }
                 }
             }
@@ -1198,7 +1345,9 @@ impl TuiApp {
                                     if next_shared {
                                         format!("Marked SHARED (run :push to sync via {backend})")
                                     } else {
-                                        format!("Unmarked share (run :push to prune from {backend})")
+                                        format!(
+                                            "Unmarked share (run :push to prune from {backend})"
+                                        )
                                     },
                                     false,
                                 );
@@ -1257,7 +1406,8 @@ impl TuiApp {
             KeyCode::Esc | KeyCode::Char('p') => self.view = ViewMode::Sessions,
             KeyCode::Down | KeyCode::Char('j') => {
                 if !self.dirs.is_empty() {
-                    let next = (self.dir_state.selected().unwrap_or(0) + 1).min(self.dirs.len() - 1);
+                    let next =
+                        (self.dir_state.selected().unwrap_or(0) + 1).min(self.dirs.len() - 1);
                     self.dir_state.select(Some(next));
                 }
             }
@@ -1335,7 +1485,12 @@ impl TuiApp {
             KeyCode::Char('c') => {
                 if let Some(s) = self.selected_session().cloned() {
                     let target_agent = TARGET_AGENTS[self.handoff_target_idx].0;
-                    match generate_handoff_pack(&s, &self.host_id, target_agent, &self.handoff_target_cwd) {
+                    match generate_handoff_pack(
+                        &s,
+                        &self.host_id,
+                        target_agent,
+                        &self.handoff_target_cwd,
+                    ) {
                         Ok(pack) => {
                             let how = copy_to_clipboard(&pack.pointer_prompt).unwrap_or_default();
                             self.set_status(
@@ -1501,7 +1656,13 @@ impl TuiApp {
             ),
             Span::raw("  "),
         ];
-        left.extend(tab_span("1", "Context", self.view == ViewMode::Sessions || self.view == ViewMode::Describe || self.view == ViewMode::Handoff));
+        left.extend(tab_span(
+            "1",
+            "Context",
+            self.view == ViewMode::Sessions
+                || self.view == ViewMode::Describe
+                || self.view == ViewMode::Handoff,
+        ));
         left.extend(tab_span("2", "Branches", self.view == ViewMode::Branches));
         left.extend(tab_span("3", "Workspaces", self.view == ViewMode::Dirs));
 
@@ -1523,9 +1684,15 @@ impl TuiApp {
             Span::styled(format!("{}  ", self.host_id), Style::default().fg(C_MUTED)),
             sync_badge,
             Span::styled("  │  ", Style::default().fg(C_BORDER)),
-            Span::styled("Ctrl+K", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Ctrl+K",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Palette  ", Style::default().fg(C_MUTED)),
-            Span::styled("?", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "?",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Help", Style::default().fg(C_MUTED)),
         ])
         .alignment(ratatui::layout::Alignment::Right);
@@ -1560,9 +1727,15 @@ impl TuiApp {
                     .bg(color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!(" {text}{cursor}"), Style::default().fg(C_TEXT).bg(C_BAR_BG)),
+            Span::styled(
+                format!(" {text}{cursor}"),
+                Style::default().fg(C_TEXT).bg(C_BAR_BG),
+            ),
         ]);
-        f.render_widget(Paragraph::new(line).style(Style::default().bg(C_BAR_BG)), area);
+        f.render_widget(
+            Paragraph::new(line).style(Style::default().bg(C_BAR_BG)),
+            area,
+        );
     }
 
     fn render_sessions_view(&mut self, f: &mut Frame, area: Rect) {
@@ -1637,7 +1810,11 @@ impl TuiApp {
                         .join(" ");
                     format!("{title_with_lock}  {t}")
                 };
-                let title_color = if s.status == "locked" { C_CORAL } else { C_TEXT };
+                let title_color = if s.status == "locked" {
+                    C_CORAL
+                } else {
+                    C_TEXT
+                };
                 let ws = shorten_path(&s.cwd);
                 let upd = compact_time(&s.updated_at);
                 Row::new(vec![
@@ -1646,7 +1823,11 @@ impl TuiApp {
                     agent_cell,
                     Cell::from(title_full).style(Style::default().fg(title_color)),
                     Cell::from(ws).style(Style::default().fg(C_MUTED)),
-                    Cell::from(s.host.clone()).style(Style::default().fg(if s.is_remote { C_VIOLET } else { C_DIM })),
+                    Cell::from(s.host.clone()).style(Style::default().fg(if s.is_remote {
+                        C_VIOLET
+                    } else {
+                        C_DIM
+                    })),
                     Cell::from(upd).style(Style::default().fg(C_DIM)),
                 ])
             })
@@ -1671,7 +1852,10 @@ impl TuiApp {
             .header(header)
             .block(
                 Block::default()
-                    .title(Span::styled(title, Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)))
+                    .title(Span::styled(
+                        title,
+                        Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                    ))
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(C_BORDER)),
@@ -1689,13 +1873,16 @@ impl TuiApp {
         // Vertical scrollbar
         let total = self.filtered_indices.len();
         if total > 0 {
-            let mut sb_state = ScrollbarState::new(total)
-                .position(self.table_state.selected().unwrap_or(0));
+            let mut sb_state =
+                ScrollbarState::new(total).position(self.table_state.selected().unwrap_or(0));
             f.render_stateful_widget(
                 Scrollbar::new(ScrollbarOrientation::VerticalRight)
                     .thumb_style(Style::default().fg(C_CYAN))
                     .track_style(Style::default().fg(C_BORDER)),
-                table_area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }),
+                table_area.inner(ratatui::layout::Margin {
+                    vertical: 1,
+                    horizontal: 0,
+                }),
                 &mut sb_state,
             );
         }
@@ -1722,13 +1909,19 @@ impl TuiApp {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" "),
-                Span::styled(title_text, Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    title_text,
+                    Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
+                ),
             ]));
             lines.push(Line::from(vec![
                 Span::styled("ID: ", Style::default().fg(C_DIM)),
                 Span::styled(&s.id, Style::default().fg(C_CYAN)),
                 Span::styled("  Host: ", Style::default().fg(C_DIM)),
-                Span::styled(&s.host, Style::default().fg(if s.is_remote { C_VIOLET } else { C_MUTED })),
+                Span::styled(
+                    &s.host,
+                    Style::default().fg(if s.is_remote { C_VIOLET } else { C_MUTED }),
+                ),
                 Span::styled("  Model: ", Style::default().fg(C_DIM)),
                 Span::styled(
                     if s.model.is_empty() { "—" } else { &s.model },
@@ -1776,7 +1969,12 @@ impl TuiApp {
                         if s.used_tools.is_empty() {
                             "—".into()
                         } else {
-                            s.used_tools.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                            s.used_tools
+                                .iter()
+                                .take(5)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         },
                         Style::default().fg(C_EMERALD),
                     ),
@@ -1785,7 +1983,12 @@ impl TuiApp {
                     lines.push(Line::from(vec![
                         Span::styled("Files: ", Style::default().fg(C_DIM)),
                         Span::styled(
-                            s.touched_files.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+                            s.touched_files
+                                .iter()
+                                .take(5)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(", "),
                             Style::default().fg(C_AMBER),
                         ),
                     ]));
@@ -1834,7 +2037,10 @@ impl TuiApp {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(C_BORDER));
 
-        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+        f.render_widget(
+            Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+            area,
+        );
     }
 
     fn render_dirs_view(&mut self, f: &mut Frame, area: Rect) {
@@ -1891,9 +2097,17 @@ impl TuiApp {
         if let Some(s) = self.selected_session() {
             lines.push(Line::from(vec![
                 Span::styled("Session: ", Style::default().fg(C_DIM)),
-                Span::styled(&s.id, Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    &s.id,
+                    Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("   Agent: ", Style::default().fg(C_DIM)),
-                Span::styled(agent_badge_label(&s.agent), Style::default().fg(agent_color(&s.agent)).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    agent_badge_label(&s.agent),
+                    Style::default()
+                        .fg(agent_color(&s.agent))
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("   Host: ", Style::default().fg(C_DIM)),
                 Span::styled(&s.host, Style::default().fg(C_TEXT)),
             ]));
@@ -1904,7 +2118,11 @@ impl TuiApp {
             lines.push(Line::from(vec![
                 Span::styled("Summary: ", Style::default().fg(C_DIM)),
                 Span::styled(
-                    if !s.summary.is_empty() { &s.summary } else { &s.raw_title },
+                    if !s.summary.is_empty() {
+                        &s.summary
+                    } else {
+                        &s.raw_title
+                    },
                     Style::default().fg(C_AMBER),
                 ),
             ]));
@@ -1916,7 +2134,11 @@ impl TuiApp {
                             "{}/{} | git:{} ({} @ {}) | skills:{} rules:{} mcp:{}",
                             fp.os,
                             fp.shell,
-                            if fp.git.repo_anchor.is_empty() { "—" } else { &fp.git.repo_anchor },
+                            if fp.git.repo_anchor.is_empty() {
+                                "—"
+                            } else {
+                                &fp.git.repo_anchor
+                            },
                             fp.git.branch,
                             fp.git.commit,
                             fp.skills.len(),
@@ -1964,7 +2186,10 @@ impl TuiApp {
             }
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                format!("── Transcript ({} messages) ─────────────────────────", self.describe_msgs.len()),
+                format!(
+                    "── Transcript ({} messages) ─────────────────────────",
+                    self.describe_msgs.len()
+                ),
                 Style::default().fg(C_CYAN),
             )));
             for (idx, m) in self.describe_msgs.iter().enumerate() {
@@ -1975,13 +2200,19 @@ impl TuiApp {
                         Style::default().fg(col).add_modifier(Modifier::BOLD),
                     ),
                     if !m.tools.is_empty() {
-                        Span::styled(format!(" tools: {}", m.tools.join(", ")), Style::default().fg(C_AMBER))
+                        Span::styled(
+                            format!(" tools: {}", m.tools.join(", ")),
+                            Style::default().fg(C_AMBER),
+                        )
                     } else {
                         Span::raw("")
                     },
                 ]));
                 for l in m.text.lines() {
-                    lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(C_TEXT))));
+                    lines.push(Line::from(Span::styled(
+                        format!("  {l}"),
+                        Style::default().fg(C_TEXT),
+                    )));
                 }
                 lines.push(Line::from(""));
             }
@@ -2011,9 +2242,14 @@ impl TuiApp {
                 Span::styled("Source:      ", Style::default().fg(C_DIM)),
                 Span::styled(
                     agent_badge_label(&s.agent),
-                    Style::default().fg(agent_color(&s.agent)).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(agent_color(&s.agent))
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("  on {}  ({})", s.host, s.id), Style::default().fg(C_TEXT)),
+                Span::styled(
+                    format!("  on {}  ({})", s.host, s.id),
+                    Style::default().fg(C_TEXT),
+                ),
             ]));
 
             // Interactive Target Agent Switcher pills
@@ -2028,7 +2264,10 @@ impl TuiApp {
                             .add_modifier(Modifier::BOLD),
                     ));
                 } else {
-                    pills.push(Span::styled(format!(" {label} "), Style::default().fg(C_MUTED)));
+                    pills.push(Span::styled(
+                        format!(" {label} "),
+                        Style::default().fg(C_MUTED),
+                    ));
                 }
                 pills.push(Span::raw(" "));
             }
@@ -2037,7 +2276,10 @@ impl TuiApp {
 
             lines.push(Line::from(vec![
                 Span::styled("Target CWD:   ", Style::default().fg(C_DIM)),
-                Span::styled(shorten_path(&self.handoff_target_cwd), Style::default().fg(C_CYAN)),
+                Span::styled(
+                    shorten_path(&self.handoff_target_cwd),
+                    Style::default().fg(C_CYAN),
+                ),
             ]));
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
@@ -2056,13 +2298,19 @@ impl TuiApp {
             } else {
                 for c in &self.handoff_diff.critical {
                     lines.push(Line::from(vec![
-                        Span::styled("  [CRITICAL] ", Style::default().fg(C_CORAL).add_modifier(Modifier::BOLD)),
+                        Span::styled(
+                            "  [CRITICAL] ",
+                            Style::default().fg(C_CORAL).add_modifier(Modifier::BOLD),
+                        ),
                         Span::styled(c.as_str(), Style::default().fg(C_TEXT)),
                     ]));
                 }
                 for w in &self.handoff_diff.warn {
                     lines.push(Line::from(vec![
-                        Span::styled("  [WARN]     ", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD)),
+                        Span::styled(
+                            "  [WARN]     ",
+                            Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD),
+                        ),
                         Span::styled(w.as_str(), Style::default().fg(C_TEXT)),
                     ]));
                 }
@@ -2102,7 +2350,10 @@ impl TuiApp {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(C_EMERALD));
 
-        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+        f.render_widget(
+            Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+            area,
+        );
     }
 
     fn render_branches_view(&mut self, f: &mut Frame, area: Rect) {
@@ -2135,7 +2386,8 @@ impl TuiApp {
                 let tree_cell = format!("{} {} {}", b.parent_id, glyph, b.branch_id);
                 Row::new(vec![
                     Cell::from(tree_cell).style(Style::default().fg(C_TEXT)),
-                    Cell::from(b.name.clone()).style(Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD)),
+                    Cell::from(b.name.clone())
+                        .style(Style::default().fg(C_EMERALD).add_modifier(Modifier::BOLD)),
                     Cell::from(format!("@{}", b.fork_turn)).style(Style::default().fg(C_AMBER)),
                     Cell::from(agent_badge_label(&b.target_agent)).style(
                         Style::default()
@@ -2161,7 +2413,10 @@ impl TuiApp {
             .block(
                 Block::default()
                     .title(Span::styled(
-                        format!(" Branches & Lineage ({}) · Enter checkout · Esc back ", self.branches.len()),
+                        format!(
+                            " Branches & Lineage ({}) · Enter checkout · Esc back ",
+                            self.branches.len()
+                        ),
                         Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
                     ))
                     .borders(Borders::ALL)
@@ -2219,13 +2474,25 @@ impl TuiApp {
         ));
 
         let right = Line::from(vec![
-            Span::styled("↵", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "↵",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Open  ", Style::default().fg(C_DIM)),
-            Span::styled("H", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "H",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Handoff  ", Style::default().fg(C_DIM)),
-            Span::styled("Ctrl+F", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Ctrl+F",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Search  ", Style::default().fg(C_DIM)),
-            Span::styled("Ctrl+K", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Ctrl+K",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Palette", Style::default().fg(C_DIM)),
         ])
         .alignment(ratatui::layout::Alignment::Right);
@@ -2246,7 +2513,10 @@ impl TuiApp {
         let items = self.filtered_palette_actions();
         let mut lines = vec![
             Line::from(vec![
-                Span::styled(" ❯ ", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " ❯ ",
+                    Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(
                     format!("{}█", self.palette_query),
                     Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
@@ -2302,7 +2572,10 @@ impl TuiApp {
         f.render_widget(Clear, popup);
         let mut lines = vec![
             Line::from(vec![
-                Span::styled(" ⌕ ", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " ⌕ ",
+                    Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(
                     format!("{}█", self.search_overlay_query),
                     Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
@@ -2343,11 +2616,14 @@ impl TuiApp {
                     ),
                     Span::styled(
                         hit.summary.chars().take(52).collect::<String>(),
-                        Style::default().fg(C_TEXT).bg(bg).add_modifier(if selected {
-                            Modifier::BOLD
-                        } else {
-                            Modifier::empty()
-                        }),
+                        Style::default()
+                            .fg(C_TEXT)
+                            .bg(bg)
+                            .add_modifier(if selected {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
                     ),
                 ]));
                 if !hit.snippet.is_empty() {
@@ -2368,14 +2644,20 @@ impl TuiApp {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(C_CYAN))
             .style(Style::default().bg(C_BAR_BG).fg(C_TEXT));
-        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), popup);
+        f.render_widget(
+            Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+            popup,
+        );
     }
 
     fn render_help_modal(&self, f: &mut Frame, area: Rect) {
         let popup = centered_rect(72, 74, area);
         f.render_widget(Clear, popup);
         let lines = vec![
-            Line::from(Span::styled("Navigation & Views", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(
+                "Navigation & Views",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            )),
             Line::from("  1 / 2 / 3      Context / Branches / Workspaces"),
             Line::from("  Ctrl+K         Command Palette        Ctrl+F     Hybrid Search Overlay"),
             Line::from("  j/k or ↑/↓     Move selection         g / G      Top / Bottom"),
@@ -2383,25 +2665,42 @@ impl TuiApp {
             Line::from("  d              Full Describe view     v          Toggle Split Inspector"),
             Line::from("  b / p          Branches / Workspaces  Esc        Back / Clear filters"),
             Line::from(""),
-            Line::from(Span::styled("Filtering & Metadata", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(
+                "Filtering & Metadata",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            )),
             Line::from("  /              Live fuzzy filter      t          Cycle Agent filter"),
             Line::from("  r              Rename & #tags         f          Pin favorite ★"),
             Line::from("  S              Toggle Shared (opt-in) c          Copy resume command"),
             Line::from("  R              Reload contexts        q          Quit"),
             Line::from(""),
-            Line::from(Span::styled("Command Mode (:)", Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(
+                "Command Mode (:)",
+                Style::default().fg(C_AMBER).add_modifier(Modifier::BOLD),
+            )),
             Line::from("  :search <q>  :branches  :fork <turn> <name>  :pull  :push"),
             Line::from("  :shared  :local  :remote  :all  :dirs  :here  :agent <id>  :q"),
             Line::from(""),
-            Line::from(Span::styled("Press Esc or ? to close", Style::default().fg(C_DIM))),
+            Line::from(Span::styled(
+                "Press Esc or ? to close",
+                Style::default().fg(C_DIM),
+            )),
         ];
         let block = Block::default()
-            .title(Span::styled(" agx Keybindings ", Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD)))
+            .title(Span::styled(
+                " agx Keybindings ",
+                Style::default().fg(C_CYAN).add_modifier(Modifier::BOLD),
+            ))
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(C_CYAN))
             .style(Style::default().bg(C_BAR_BG).fg(C_TEXT));
-        f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
+        f.render_widget(
+            Paragraph::new(lines)
+                .block(block)
+                .wrap(Wrap { trim: false }),
+            popup,
+        );
     }
 }
 
@@ -2526,7 +2825,8 @@ pub fn run_tui(initial_filter: String, initial_cwd: Option<String>) -> Result<()
                 target_agent,
                 target_cwd,
             } => {
-                let pack = generate_handoff_pack(&session, &app.host_id, &target_agent, &target_cwd)?;
+                let pack =
+                    generate_handoff_pack(&session, &app.host_id, &target_agent, &target_cwd)?;
                 launch_handoff_interactive(&pack)?;
             }
         }
@@ -2544,7 +2844,9 @@ mod tests {
 
     #[test]
     fn test_tui_locked_indicator_decisions_lessons_and_commands() {
-        let _guard = crate::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let old_home = std::env::var("HOME").ok();
         let home = std::env::temp_dir().join(format!(
             "agx_tui_m4_{}_{}",
@@ -2607,18 +2909,39 @@ mod tests {
         // 1. [LOCKED] indicator visible in session list
         let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
-        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(screen.contains("[LOCKED]"), "expected [LOCKED] in session list: {screen}");
+        let screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            screen.contains("[LOCKED]"),
+            "expected [LOCKED] in session list: {screen}"
+        );
 
         // 2. Describe view shows distilled Decisions & Lessons for cc-tui-1
         app.table_state.select(Some(0));
         app.handle_key(key(KeyCode::Char('d')));
         assert_eq!(app.view, ViewMode::Describe);
         term.draw(|f| app.draw(f)).unwrap();
-        let desc_screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(desc_screen.contains("Decisions:"), "missing Decisions in Describe");
+        let desc_screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            desc_screen.contains("Decisions:"),
+            "missing Decisions in Describe"
+        );
         assert!(desc_screen.contains("Decided to use WAL mode"));
-        assert!(desc_screen.contains("Lessons:"), "missing Lessons in Describe");
+        assert!(
+            desc_screen.contains("Lessons:"),
+            "missing Lessons in Describe"
+        );
         assert!(desc_screen.contains("Root cause was missing busy_timeout"));
         app.handle_key(key(KeyCode::Esc));
 
@@ -2628,7 +2951,11 @@ mod tests {
             app.handle_key(key(KeyCode::Char(ch)));
         }
         app.handle_key(key(KeyCode::Enter));
-        assert!(app.status_msg.contains("Forked"), "status: {}", app.status_msg);
+        assert!(
+            app.status_msg.contains("Forked"),
+            "status: {}",
+            app.status_msg
+        );
 
         // 4. :branches switches to ViewMode::Branches and shows exp-tui
         app.handle_key(key(KeyCode::Char(':')));
@@ -2638,7 +2965,13 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.view, ViewMode::Branches);
         term.draw(|f| app.draw(f)).unwrap();
-        let br_screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let br_screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
         assert!(br_screen.contains("exp-tui"));
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(app.view, ViewMode::Sessions);
@@ -2655,10 +2988,25 @@ mod tests {
         // 6. Wide-screen (140x34) horizontal split-pane shows Decisions & Lessons directly in Context Inspector
         let mut wide_term = Terminal::new(TestBackend::new(140, 34)).unwrap();
         wide_term.draw(|f| app.draw(f)).unwrap();
-        let wide_screen: String = wide_term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(wide_screen.contains("Context Inspector"), "missing split Context Inspector");
-        assert!(wide_screen.contains("Decided to use WAL mode"), "missing live Decisions in split pane");
-        assert!(wide_screen.contains("Root cause was missing busy_timeout"), "missing live Lessons in split pane");
+        let wide_screen: String = wide_term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            wide_screen.contains("Context Inspector"),
+            "missing split Context Inspector"
+        );
+        assert!(
+            wide_screen.contains("Decided to use WAL mode"),
+            "missing live Decisions in split pane"
+        );
+        assert!(
+            wide_screen.contains("Root cause was missing busy_timeout"),
+            "missing live Lessons in split pane"
+        );
 
         // 7. Ctrl+K Command Palette fuzzy filter -> Branches Lineage Tree
         app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
@@ -2667,14 +3015,29 @@ mod tests {
             app.handle_key(key(KeyCode::Char(ch)));
         }
         wide_term.draw(|f| app.draw(f)).unwrap();
-        let pal_screen: String = wide_term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let pal_screen: String = wide_term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
         assert!(pal_screen.contains("Command Palette"));
         app.handle_key(key(KeyCode::Enter));
         assert!(!app.show_palette);
         assert_eq!(app.view, ViewMode::Branches);
         wide_term.draw(|f| app.draw(f)).unwrap();
-        let tree_screen: String = wide_term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(tree_screen.contains("└─"), "expected lineage tree connector in Branches view");
+        let tree_screen: String = wide_term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            tree_screen.contains("└─"),
+            "expected lineage tree connector in Branches view"
+        );
 
         // 8. Ctrl+F Hybrid Search Overlay -> live hits -> Enter jump
         app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
@@ -2683,9 +3046,18 @@ mod tests {
             app.handle_key(key(KeyCode::Char(ch)));
         }
         wide_term.draw(|f| app.draw(f)).unwrap();
-        let search_screen: String = wide_term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let search_screen: String = wide_term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
         assert!(search_screen.contains("Offline Hybrid Search"));
-        assert!(!app.search_overlay_hits.is_empty(), "expected hybrid search overlay hit");
+        assert!(
+            !app.search_overlay_hits.is_empty(),
+            "expected hybrid search overlay hit"
+        );
         app.handle_key(key(KeyCode::Enter));
         assert!(!app.show_search_overlay);
         assert_eq!(app.view, ViewMode::Sessions);

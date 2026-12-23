@@ -247,12 +247,18 @@ impl SearchIndex {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         for sk in &stale_keys {
-            tx.execute("DELETE FROM session_vectors WHERE session_key = ?1", params![sk])?;
+            tx.execute(
+                "DELETE FROM session_vectors WHERE session_key = ?1",
+                params![sk],
+            )?;
             tx.execute(
                 "DELETE FROM sessions_fts WHERE rowid IN (SELECT rowid FROM sessions_meta WHERE session_key = ?1)",
                 params![sk],
             )?;
-            tx.execute("DELETE FROM sessions_meta WHERE session_key = ?1", params![sk])?;
+            tx.execute(
+                "DELETE FROM sessions_meta WHERE session_key = ?1",
+                params![sk],
+            )?;
         }
         let updated = pending.len();
         for (doc, hash, vec, actual_ek) in pending {
@@ -385,7 +391,9 @@ impl SearchIndex {
         }
         if let Some(ref agent) = filter.agent {
             if !agent.trim().is_empty() && !agent.eq_ignore_ascii_case("all") {
-                sql.push_str(" AND LOWER(m.agent) = LOWER(?2)");
+                sql.push_str(
+                    " AND (LOWER(m.agent) = LOWER(?2) OR LOWER(m.agent) LIKE LOWER(?2) || '-%')",
+                );
             }
         }
         sql.push_str(" ORDER BY bm25(sessions_fts, 2.0, 3.0, 2.0, 2.5, 2.5, 1.0) ASC LIMIT 500");
@@ -608,6 +616,7 @@ fn upsert_doc_in_tx(
 /// - `offline` (default): deterministic 256-dim local hash embedding (zero network).
 /// - `ollama`: local Ollama `/api/embed` (or `/api/embeddings`), e.g. `nomic-embed-text` / `bge-m3`.
 /// - `openai`: OpenAI-compatible `/v1/embeddings` endpoint with Bearer API key from env.
+///
 /// Always redacts secrets before any HTTP call and transparently falls back to offline on error.
 pub fn embed_text_with_config(cfg: &EmbeddingConfig, text: &str) -> Vec<f32> {
     let mode = cfg.mode.trim().to_ascii_lowercase();
@@ -696,7 +705,9 @@ fn embed_via_http(cfg: &EmbeddingConfig, mode: &str, text: &str) -> Result<Vec<f
         .filter(|f| f.is_finite())
         .collect();
     if vec.len() != arr.len() || vec.is_empty() {
-        return Err(anyhow!("invalid non-finite or empty embedding vector from HTTP endpoint"));
+        return Err(anyhow!(
+            "invalid non-finite or empty embedding vector from HTTP endpoint"
+        ));
     }
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 1e-8 {
@@ -747,7 +758,10 @@ fn matches_filter(hit: &SearchHit, filter: &SearchFilter) -> bool {
     }
     if let Some(ref agent) = filter.agent {
         let al = agent.trim().to_ascii_lowercase();
-        if !al.is_empty() && !hit.agent.to_ascii_lowercase().starts_with(&al) && hit.agent.to_ascii_lowercase() != al {
+        if !al.is_empty()
+            && !hit.agent.to_ascii_lowercase().starts_with(&al)
+            && hit.agent.to_ascii_lowercase() != al
+        {
             return false;
         }
     }
@@ -858,9 +872,7 @@ fn light_stem(word: &str) -> String {
 fn domain_concepts(token: &str) -> &'static [&'static str] {
     match token {
         "auth" | "oauth" | "oauth2" | "jwt" | "token" | "login" | "sso" | "credential"
-        | "bearer" | "authentication" | "authorization" | "signin" | "session" => {
-            &["c:auth"]
-        }
+        | "bearer" | "authentication" | "authorization" | "signin" | "session" => &["c:auth"],
         "db" | "database" | "sql" | "sqlite" | "postgres" | "postgresql" | "mysql" | "query"
         | "schema" | "migration" | "fts5" | "rusqlite" => &["c:db"],
         "k8s" | "kubernetes" | "pod" | "container" | "docker" | "dockerfile" | "helm"
@@ -885,7 +897,8 @@ fn add_hashed_feature(vec: &mut [f32], feature: &str, weight: f32) {
     let mut hasher = Sha256::new();
     hasher.update(feature.as_bytes());
     let digest = hasher.finalize();
-    let bucket = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) as usize % EMBEDDING_DIM;
+    let bucket =
+        u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) as usize % EMBEDDING_DIM;
     let sign = if digest[4] & 1 == 0 { 1.0 } else { -1.0 };
     vec[bucket] += sign * weight;
 }
@@ -971,7 +984,9 @@ fn encode_f32_blob(vec: &[f32]) -> Vec<u8> {
 }
 
 fn decode_f32_blob(blob: &[u8]) -> Vec<f32> {
-    blob.chunks_exact(4)
+    blob.as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
@@ -981,7 +996,12 @@ pub fn session_to_indexable_doc(
     msgs: &[NormalizedMessage],
     meta: Option<&CachedSessionMeta>,
 ) -> IndexableDoc {
-    let key = store_key(&session.host, &session.agent, &session.id, session.is_remote);
+    let key = store_key(
+        &session.host,
+        &session.agent,
+        &session.id,
+        session.is_remote,
+    );
     let decisions = meta.map(|m| m.decisions.clone()).unwrap_or_default();
     let lessons = meta.map(|m| m.lessons.clone()).unwrap_or_default();
     IndexableDoc {
@@ -990,11 +1010,7 @@ pub fn session_to_indexable_doc(
         agent: session.agent.clone(),
         host: session.host.clone(),
         is_remote: session.is_remote,
-        is_fork: session
-            .lineage
-            .as_ref()
-            .and_then(|l| l.fork_turn)
-            .is_some(),
+        is_fork: session.lineage.as_ref().and_then(|l| l.fork_turn).is_some(),
         cwd: session.cwd.clone(),
         updated_at: session.updated_at.clone(),
         mtime: session.mtime,
@@ -1047,6 +1063,7 @@ mod tests {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_doc(
         key: &str,
         id: &str,
@@ -1101,7 +1118,10 @@ mod tests {
                 "Implemented mutex around OAuth token refresh",
                 vec!["Chose single-flight mutex instead of optimistic retry"],
                 vec!["Root cause: concurrent refresh invalidated old refresh_token"],
-                vec![("user", "Fix OAuth token refresh"), ("assistant", "Added single-flight lock")],
+                vec![
+                    ("user", "Fix OAuth token refresh"),
+                    ("assistant", "Added single-flight lock"),
+                ],
             ),
             make_doc(
                 "codex:k8s-1",
@@ -1112,7 +1132,10 @@ mod tests {
                 "Reduced container image size by 70%",
                 vec!["Adopted distroless base image"],
                 vec!["Avoid copying target/debug into container"],
-                vec![("user", "Optimize container build"), ("assistant", "Updated Dockerfile")],
+                vec![
+                    ("user", "Optimize container build"),
+                    ("assistant", "Updated Dockerfile"),
+                ],
             ),
             make_doc(
                 "gemini:perf-1",
@@ -1123,7 +1146,10 @@ mod tests {
                 "4x latency reduction on AVX2",
                 vec![],
                 vec![],
-                vec![("user", "Benchmark SIMD parser"), ("assistant", "Measured 4x speedup")],
+                vec![
+                    ("user", "Benchmark SIMD parser"),
+                    ("assistant", "Measured 4x speedup"),
+                ],
             ),
         ];
 
@@ -1133,7 +1159,12 @@ mod tests {
 
         // BM25 exact keyword + special punctuation safety
         let bm25_hits = idx
-            .search("OAuth: token (NOT broken)", SearchMode::Bm25, &SearchFilter::default(), 5)
+            .search(
+                "OAuth: token (NOT broken)",
+                SearchMode::Bm25,
+                &SearchFilter::default(),
+                5,
+            )
             .unwrap();
         assert!(!bm25_hits.is_empty());
         assert_eq!(bm25_hits[0].id, "auth-1");
@@ -1141,7 +1172,12 @@ mod tests {
 
         // Semantic concept query ("login authentication" -> hits auth-1 via concept cluster)
         let sem_hits = idx
-            .search("login authentication", SearchMode::Semantic, &SearchFilter::default(), 5)
+            .search(
+                "login authentication",
+                SearchMode::Semantic,
+                &SearchFilter::default(),
+                5,
+            )
             .unwrap();
         assert!(!sem_hits.is_empty());
         assert_eq!(sem_hits[0].id, "auth-1");
@@ -1209,7 +1245,12 @@ mod tests {
         assert_eq!(idx.doc_count().unwrap(), 1);
 
         let hits = idx
-            .search("SQLITE_BUSY", SearchMode::Hybrid, &SearchFilter::default(), 5)
+            .search(
+                "SQLITE_BUSY",
+                SearchMode::Hybrid,
+                &SearchFilter::default(),
+                5,
+            )
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "ki-lazy");

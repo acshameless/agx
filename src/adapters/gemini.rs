@@ -65,7 +65,9 @@ impl AgentAdapter for GeminiAdapter {
                 if !include_noise && is_noise_cwd(&cwd) {
                     continue;
                 }
-                let msgs = self.parse_messages_bytes(raw.as_bytes()).unwrap_or_default();
+                let msgs = self
+                    .parse_messages_bytes(raw.as_bytes())
+                    .unwrap_or_default();
                 let raw_title = msgs
                     .iter()
                     .find(|m| m.role == "user" && !m.text.trim().is_empty())
@@ -138,7 +140,9 @@ impl AgentAdapter for GeminiAdapter {
                     .map(|calls| {
                         calls
                             .iter()
-                            .filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(String::from))
+                            .filter_map(|c| {
+                                c.get("name").and_then(|n| n.as_str()).map(String::from)
+                            })
                             .collect()
                     })
                     .unwrap_or_default();

@@ -44,7 +44,9 @@ fn strip_reasonix_xml_tags(raw: &str) -> (String, Option<String>) {
     (text.to_string(), cwd)
 }
 
-fn peek_reasonix_session(path: &Path) -> (String, String, String, String, Vec<String>, Vec<String>) {
+fn peek_reasonix_session(
+    path: &Path,
+) -> (String, String, String, String, Vec<String>, Vec<String>) {
     let mut sid = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -82,47 +84,46 @@ fn peek_reasonix_session(path: &Path) -> (String, String, String, String, Vec<St
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-            if model.is_empty() {
-                if let Some(m) = v
-                    .get("modelRef")
-                    .or_else(|| v.get("model"))
-                    .and_then(|x| x.as_str())
-                {
-                    model = m.to_string();
-                }
+        if model.is_empty() {
+            if let Some(m) = v
+                .get("modelRef")
+                .or_else(|| v.get("model"))
+                .and_then(|x| x.as_str())
+            {
+                model = m.to_string();
             }
-            let role = v.get("role").and_then(|r| r.as_str()).unwrap_or("");
-            if role == "user" {
-                if let Some(content) = v.get("content").and_then(|c| c.as_str()) {
-                    let (cleaned, extracted_cwd) = strip_reasonix_xml_tags(content);
-                    if cwd.is_empty() {
-                        if let Some(ec) = extracted_cwd {
-                            cwd = ec;
-                        }
-                    }
-                    if title.is_empty() {
-                        if let Some(first) = cleaned.lines().find(|l| !l.trim().is_empty()) {
-                            title = first.trim().chars().take(100).collect();
-                        }
+        }
+        let role = v.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        if role == "user" {
+            if let Some(content) = v.get("content").and_then(|c| c.as_str()) {
+                let (cleaned, extracted_cwd) = strip_reasonix_xml_tags(content);
+                if cwd.is_empty() {
+                    if let Some(ec) = extracted_cwd {
+                        cwd = ec;
                     }
                 }
-            }
-            if let Some(tcs) = v.get("tool_calls").and_then(|x| x.as_array()) {
-                for tc in tcs {
-                    if let Some(name) = tc.get("name").and_then(|n| n.as_str()) {
-                        tools.insert(name.to_string());
+                if title.is_empty() {
+                    if let Some(first) = cleaned.lines().find(|l| !l.trim().is_empty()) {
+                        title = first.trim().chars().take(100).collect();
                     }
-                    if let Some(args_s) = tc.get("arguments").and_then(|a| a.as_str()) {
-                        if let Ok(av) = serde_json::from_str::<Value>(args_s) {
-                            for key in ["path", "file_path", "target"] {
-                                if let Some(fp) = av.get(key).and_then(|x| x.as_str()) {
-                                    let base = Path::new(fp)
-                                        .file_name()
-                                        .and_then(|f| f.to_str())
-                                        .unwrap_or(fp);
-                                    if !base.is_empty() {
-                                        files.insert(base.to_string());
-                                    }
+                }
+            }
+        }
+        if let Some(tcs) = v.get("tool_calls").and_then(|x| x.as_array()) {
+            for tc in tcs {
+                if let Some(name) = tc.get("name").and_then(|n| n.as_str()) {
+                    tools.insert(name.to_string());
+                }
+                if let Some(args_s) = tc.get("arguments").and_then(|a| a.as_str()) {
+                    if let Ok(av) = serde_json::from_str::<Value>(args_s) {
+                        for key in ["path", "file_path", "target"] {
+                            if let Some(fp) = av.get(key).and_then(|x| x.as_str()) {
+                                let base = Path::new(fp)
+                                    .file_name()
+                                    .and_then(|f| f.to_str())
+                                    .unwrap_or(fp);
+                                if !base.is_empty() {
+                                    files.insert(base.to_string());
                                 }
                             }
                         }
@@ -130,6 +131,7 @@ fn peek_reasonix_session(path: &Path) -> (String, String, String, String, Vec<St
                 }
             }
         }
+    }
 
     (
         sid,
@@ -238,10 +240,7 @@ impl AgentAdapter for ReasonixAdapter {
             if role != "user" && role != "assistant" {
                 continue;
             }
-            let raw_text = v
-                .get("content")
-                .and_then(|c| c.as_str())
-                .unwrap_or("");
+            let raw_text = v.get("content").and_then(|c| c.as_str()).unwrap_or("");
             let text = if role == "user" {
                 strip_reasonix_xml_tags(raw_text).0
             } else {

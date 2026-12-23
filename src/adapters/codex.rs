@@ -78,8 +78,8 @@ impl AgentAdapter for CodexAdapter {
     }
 
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>> {
-        let raw = fs::read_to_string(path)?;
-        self.parse_messages_bytes(raw.as_bytes())
+        let raw = fs::read(path)?;
+        self.parse_messages_bytes(&raw)
     }
 
     fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
@@ -192,7 +192,13 @@ fn extract_codex_text(val: Option<&Value>) -> String {
 fn peek_codex_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<String>) {
     let lines = super::read_first_lines(path, 200);
     if lines.is_empty() {
-        return (String::new(), String::new(), String::new(), Vec::new(), Vec::new());
+        return (
+            String::new(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let mut cwd = String::new();
     let mut title = String::new();
@@ -206,7 +212,11 @@ fn peek_codex_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<St
         };
         let payload = v.get("payload").unwrap_or(&v);
         if cwd.is_empty() {
-            if let Some(c) = payload.get("cwd").or_else(|| v.get("cwd")).and_then(|x| x.as_str()) {
+            if let Some(c) = payload
+                .get("cwd")
+                .or_else(|| v.get("cwd"))
+                .and_then(|x| x.as_str())
+            {
                 cwd = c.to_string();
             }
         }

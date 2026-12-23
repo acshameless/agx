@@ -144,7 +144,12 @@ impl AgentAdapter for KiroAdapter {
     }
 
     fn resume_command(&self, session_id: &str, _cwd: &str) -> Vec<String> {
-        vec!["kiro-cli".into(), "chat".into(), "--resume".into(), session_id.into()]
+        vec![
+            "kiro-cli".into(),
+            "chat".into(),
+            "--resume".into(),
+            session_id.into(),
+        ]
     }
 
     fn interactive_launch_command(&self) -> Vec<String> {

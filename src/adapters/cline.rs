@@ -153,14 +153,17 @@ impl AgentAdapter for ClineAdapter {
                     }
                     _ => String::new(),
                 };
-                if let Some(ref re) = think_re {
+                if let Some(re) = think_re {
                     text = re.replace_all(&text, "").trim().to_string();
                 }
                 let mut mode = None;
-                if let Some(ref re) = tag_re {
+                if let Some(re) = tag_re {
                     if let Some(caps) = re.captures(&text) {
                         mode = caps.get(1).map(|m| m.as_str().to_string());
-                        text = caps.get(2).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+                        text = caps
+                            .get(2)
+                            .map(|m| m.as_str().trim().to_string())
+                            .unwrap_or_default();
                     }
                 }
                 if !text.trim().is_empty() || !tools.is_empty() {
@@ -193,7 +196,8 @@ fn read_sqlite_meta(db_path: &Path) -> HashMap<String, (String, String, String, 
     let Ok(conn) = super::declarative::open_sqlite_readonly(db_path) else {
         return map;
     };
-    let Ok(mut stmt) = conn.prepare("SELECT sessionId, cwd, title, status, model FROM sessions") else {
+    let Ok(mut stmt) = conn.prepare("SELECT sessionId, cwd, title, status, model FROM sessions")
+    else {
         return map;
     };
     if let Ok(rows) = stmt.query_map([], |row| {

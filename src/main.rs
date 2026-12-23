@@ -3,13 +3,10 @@ use agx::config::{load_config, sanitize_host_id, save_config};
 use agx::distill::{distill_multi_session, write_distilled_output};
 use agx::doctor::run_doctor;
 use agx::env_diff::shorten_path;
-use agx::skills::{get_skill, install_skill_to_agents, list_skills, save_skill};
 use agx::fork::{
     checkout_branch, diff_refs, fork_session, link_child_session_to_branch, list_branches,
     load_branch, ForkBranchMeta,
 };
-use agx::pr::generate_pr_attachment;
-use agx::setup::{run_init, InitOptions};
 use agx::handoff::{
     auto_match_local_cwd, copy_to_clipboard, generate_handoff_pack, init_pre_handoff_hook,
     launch_handoff_interactive, render_indexed_transcript, HandoffPack,
@@ -18,9 +15,12 @@ use agx::hooks::{handle_hook_invocation, hook_snippet, hook_status, run_hook_wor
 use agx::index::{SearchFilter, SearchIndex, SearchMode};
 use agx::mcp::{serve_stdio, sync_full_search_index, McpServerConfig};
 use agx::model::{NormalizedMessage, Session, SyncState};
+use agx::pr::generate_pr_attachment;
 use agx::schema::{
     schema_value, session_to_canonical, validate_canonical_session, AGENT_SESSION_SCHEMA_V1,
 };
+use agx::setup::{run_init, InitOptions};
+use agx::skills::{get_skill, install_skill_to_agents, list_skills, save_skill};
 use agx::store::{store_key, update_store, CachedSessionMeta};
 use agx::sync::{
     mark_session_shared, mark_session_shared_with_range, parse_turn_range,
@@ -49,6 +49,7 @@ struct Cli {
     command: Option<Commands>,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand, Debug)]
 enum Commands {
     /// Search sessions non-interactively (table or --json)
@@ -580,8 +581,8 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&sessions)?);
             } else {
                 println!(
-                    "{:<2} {:<7} {:<14} {:<40} {:<24} {}",
-                    "SH", "AGENT", "HOST", "SUMMARY", "WORKSPACE", "ID"
+                    "{:<2} {:<7} {:<14} {:<40} {:<24} ID",
+                    "SH", "AGENT", "HOST", "SUMMARY", "WORKSPACE"
                 );
                 for s in sessions {
                     let sh = if s.is_remote {
@@ -783,7 +784,8 @@ fn main() -> Result<()> {
                 match preset.trim().to_ascii_lowercase().as_str() {
                     "deepseek" => {
                         cfg.distiller.mode = "openai".into();
-                        cfg.distiller.endpoint = "https://api.deepseek.com/v1/chat/completions".into();
+                        cfg.distiller.endpoint =
+                            "https://api.deepseek.com/v1/chat/completions".into();
                         cfg.distiller.model = "deepseek-chat".into();
                         cfg.distiller.api_key_env = "DEEPSEEK_API_KEY".into();
                         changed = true;
@@ -797,7 +799,8 @@ fn main() -> Result<()> {
                     }
                     "openai" => {
                         cfg.distiller.mode = "openai".into();
-                        cfg.distiller.endpoint = "https://api.openai.com/v1/chat/completions".into();
+                        cfg.distiller.endpoint =
+                            "https://api.openai.com/v1/chat/completions".into();
                         cfg.distiller.model = "gpt-4o-mini".into();
                         cfg.distiller.api_key_env = "OPENAI_API_KEY".into();
                         changed = true;
@@ -904,6 +907,9 @@ fn main() -> Result<()> {
                 let refreshed = discover_all_sessions(&host_id, false, true);
                 let rep = sync_push(&cfg, &refreshed, false)?;
                 println!("{}", rep.message);
+                for b in rep.blocked {
+                    eprintln!("BLOCKED: {b}");
+                }
             }
         }
         Commands::Unshare { session_id, push } => {
@@ -918,6 +924,9 @@ fn main() -> Result<()> {
                 let refreshed = discover_all_sessions(&host_id, false, true);
                 let rep = sync_push(&cfg, &refreshed, false)?;
                 println!("{}", rep.message);
+                for b in rep.blocked {
+                    eprintln!("BLOCKED: {b}");
+                }
             }
         }
         Commands::Pull => {
@@ -943,7 +952,7 @@ fn main() -> Result<()> {
                 save_config(&cfg)?;
                 println!("auto_sync disabled.");
             }
-            _ => {
+            "status" => {
                 let sessions = discover_all_sessions(&host_id, false, true);
                 let st = sync_status(&cfg, &sessions);
                 println!("Backend:         {}", st.backend);
@@ -961,6 +970,11 @@ fn main() -> Result<()> {
                 println!("Ready Locally:   {}", st.ready_locally);
                 println!("Shared Local:    {}", st.shared_local);
                 println!("Remote Shared:   {}", st.remote_sessions);
+            }
+            other => {
+                return Err(anyhow!(
+                    "Unknown sync action `{other}` (choose `on`, `off`, or `status`)"
+                ));
             }
         },
         Commands::Handoff {
@@ -1046,9 +1060,9 @@ fn main() -> Result<()> {
                     }
                 }
                 "snippet" => {
-                    let agent = action
-                        .or(arg3)
-                        .ok_or_else(|| anyhow!("Usage: agx hook snippet <claude-code|cline|codex>"))?;
+                    let agent = action.or(arg3).ok_or_else(|| {
+                        anyhow!("Usage: agx hook snippet <claude-code|cline|codex>")
+                    })?;
                     println!("{}", hook_snippet(&agent)?);
                 }
                 "status" => {
@@ -1104,9 +1118,7 @@ fn main() -> Result<()> {
         } => {
             if let Some(ref target_agent) = to {
                 if find_adapter(target_agent).is_none() {
-                    return Err(anyhow!(
-                        "Unsupported target agent `{target_agent}`"
-                    ));
+                    return Err(anyhow!("Unsupported target agent `{target_agent}`"));
                 }
             }
             let meta = fork_session(
@@ -1133,8 +1145,8 @@ fn main() -> Result<()> {
                 println!("No forked branches found under ~/.agx/forks/.");
             } else {
                 println!(
-                    "{:<28} {:<16} {:<18} {:<5} {:<12} {:<6} {}",
-                    "BRANCH_ID", "NAME", "PARENT", "TURN", "TARGET", "TURNS", "UPDATED"
+                    "{:<28} {:<16} {:<18} {:<5} {:<12} {:<6} UPDATED",
+                    "BRANCH_ID", "NAME", "PARENT", "TURN", "TARGET", "TURNS"
                 );
                 for b in branches {
                     let bid: String = b.branch_id.chars().take(26).collect();
@@ -1162,16 +1174,24 @@ fn main() -> Result<()> {
                     diff.left_total_turns, diff.right_total_turns, diff.common_prefix_turns
                 );
                 if !diff.left_divergent_turns.is_empty() {
-                    println!("\n--- Left Divergent Turns ({}) ---", diff.left_divergent_turns.len());
+                    println!(
+                        "\n--- Left Divergent Turns ({}) ---",
+                        diff.left_divergent_turns.len()
+                    );
                     for (t, m) in &diff.left_divergent_turns {
-                        let snippet: String = m.text.trim().replace('\n', " ").chars().take(120).collect();
+                        let snippet: String =
+                            m.text.trim().replace('\n', " ").chars().take(120).collect();
                         println!("  [Turn {t} · {}] {snippet}", m.role);
                     }
                 }
                 if !diff.right_divergent_turns.is_empty() {
-                    println!("\n+++ Right Divergent Turns ({}) +++", diff.right_divergent_turns.len());
+                    println!(
+                        "\n+++ Right Divergent Turns ({}) +++",
+                        diff.right_divergent_turns.len()
+                    );
                     for (t, m) in &diff.right_divergent_turns {
-                        let snippet: String = m.text.trim().replace('\n', " ").chars().take(120).collect();
+                        let snippet: String =
+                            m.text.trim().replace('\n', " ").chars().take(120).collect();
                         println!("  [Turn {t} · {}] {snippet}", m.role);
                     }
                 }
@@ -1274,8 +1294,8 @@ fn main() -> Result<()> {
                 println!("No matching sessions found.");
             } else {
                 println!(
-                    "{:<6} {:<11} {:<14} {:<38} {:<22} {}",
-                    "SCORE", "AGENT", "HOST", "SUMMARY", "WORKSPACE", "ID"
+                    "{:<6} {:<11} {:<14} {:<38} {:<22} ID",
+                    "SCORE", "AGENT", "HOST", "SUMMARY", "WORKSPACE"
                 );
                 for h in hits {
                     let title = if !h.summary.is_empty() {
@@ -1321,12 +1341,8 @@ fn main() -> Result<()> {
             } else if let Some(ref q) = query {
                 let idx = SearchIndex::open_default()?;
                 let _ = sync_full_search_index(&idx, &host_id, true, false)?;
-                let hits = idx.search(
-                    q,
-                    SearchMode::Hybrid,
-                    &SearchFilter::default(),
-                    top.max(1),
-                )?;
+                let hits =
+                    idx.search(q, SearchMode::Hybrid, &SearchFilter::default(), top.max(1))?;
                 for h in hits {
                     if h.is_fork {
                         if let Ok((meta, msgs)) = load_branch(&h.id) {
@@ -1353,7 +1369,11 @@ fn main() -> Result<()> {
                 &selected,
             );
             let out_path = write_distilled_output(&knowledge, &fmt_low, output.as_deref())?;
-            println!("Distilled {} session(s) -> {}", selected.len(), out_path.display());
+            println!(
+                "Distilled {} session(s) -> {}",
+                selected.len(),
+                out_path.display()
+            );
         }
         Commands::Export {
             session_id,
@@ -1369,6 +1389,13 @@ fn main() -> Result<()> {
             }
             let discovered = discover_all_sessions(&host_id, true, true);
             let (s, all_msgs) = resolve_session_or_branch(&discovered, &session_id)?;
+            if s.status == "locked" {
+                return Err(anyhow!(
+                    "Session {}:{} is E2EE-locked; configure AGX_E2EE_PASSPHRASE or key_file first",
+                    s.agent,
+                    s.id
+                ));
+            }
             let (sliced_msgs, range_opt) = if let Some(t) = turns {
                 let (sl, rng) = validate_and_slice_turns(&all_msgs, &t)?;
                 (sl, Some(rng))
@@ -1386,6 +1413,7 @@ fn main() -> Result<()> {
             };
 
             if let Some(out_path) = output {
+                agx::config::assert_safe_output_path(&out_path)?;
                 agx::store::atomic_write_bytes(&out_path, rendered.as_bytes())?;
                 println!("Exported ({fmt_low}) -> {}", out_path.display());
             } else {
@@ -1459,6 +1487,7 @@ fn main() -> Result<()> {
                 );
             }
             if let Some(out_path) = output {
+                agx::config::assert_safe_output_path(&out_path)?;
                 agx::store::atomic_write_bytes(&out_path, att.markdown.as_bytes())?;
                 println!(
                     "Wrote PR reasoning attachment ({}/{} turns, {} secret(s) redacted) -> {}",
@@ -1494,7 +1523,10 @@ fn main() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                println!("agx doctor — hub: {} (host: {})", report.agx_home, report.host_name);
+                println!(
+                    "agx doctor — hub: {} (host: {})",
+                    report.agx_home, report.host_name
+                );
                 for c in &report.checks {
                     let badge = match c.status.as_str() {
                         "ok" => "[OK]  ",
@@ -1551,7 +1583,8 @@ fn main() -> Result<()> {
                 dry_run,
             } => {
                 let cwd_fallback = std::env::current_dir().ok();
-                let results = install_skill_to_agents(&name, &targets, cwd_fallback.as_deref(), dry_run)?;
+                let results =
+                    install_skill_to_agents(&name, &targets, cwd_fallback.as_deref(), dry_run)?;
                 for r in results {
                     println!("{r}");
                 }

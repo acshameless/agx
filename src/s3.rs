@@ -19,8 +19,8 @@ const MAX_S3_LIST_PAGES: usize = 1000;
 pub struct S3Client {
     pub endpoint: String, // e.g. "https://<account>.r2.cloudflarestorage.com" or "https://s3.us-east-1.amazonaws.com"
     pub bucket: String,
-    pub region: String,   // e.g. "auto" (R2) or "us-east-1" (AWS)
-    pub prefix: String,   // normalized prefix without leading slash, with trailing slash if non-empty
+    pub region: String, // e.g. "auto" (R2) or "us-east-1" (AWS)
+    pub prefix: String, // normalized prefix without leading slash, with trailing slash if non-empty
     pub access_key_id: String,
     pub secret_access_key: String,
     pub session_token: Option<String>,
@@ -70,7 +70,11 @@ impl S3Client {
         let access_key_id = std::env::var("AGX_S3_ACCESS_KEY_ID")
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| std::env::var("AWS_ACCESS_KEY_ID").ok().filter(|v| !v.trim().is_empty()))
+            .or_else(|| {
+                std::env::var("AWS_ACCESS_KEY_ID")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
             .unwrap_or_else(|| cfg.s3_access_key_id.trim().to_string());
 
         let secret_access_key = std::env::var("AGX_S3_SECRET_ACCESS_KEY")
@@ -92,7 +96,11 @@ impl S3Client {
         let session_token = std::env::var("AGX_S3_SESSION_TOKEN")
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| std::env::var("AWS_SESSION_TOKEN").ok().filter(|v| !v.trim().is_empty()));
+            .or_else(|| {
+                std::env::var("AWS_SESSION_TOKEN")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            });
 
         let trimmed_prefix = cfg.s3_prefix.trim().trim_matches('/');
         let prefix = if trimmed_prefix.is_empty() {
@@ -126,11 +134,7 @@ impl S3Client {
     }
 
     fn host_header(&self) -> Result<String> {
-        let stripped = self
-            .endpoint
-            .split("://")
-            .nth(1)
-            .unwrap_or(&self.endpoint);
+        let stripped = self.endpoint.split("://").nth(1).unwrap_or(&self.endpoint);
         let host = stripped.split('/').next().unwrap_or("");
         if host.is_empty() {
             return Err(anyhow!("Invalid S3 endpoint URL: {}", self.endpoint));
@@ -139,11 +143,7 @@ impl S3Client {
     }
 
     fn base_path(&self) -> String {
-        let stripped = self
-            .endpoint
-            .split("://")
-            .nth(1)
-            .unwrap_or(&self.endpoint);
+        let stripped = self.endpoint.split("://").nth(1).unwrap_or(&self.endpoint);
         match stripped.find('/') {
             Some(pos) => stripped[pos..].trim_end_matches('/').to_string(),
             None => String::new(),
@@ -169,7 +169,12 @@ impl S3Client {
         let url = if canonical_query.is_empty() {
             format!("{}{}", self.endpoint_origin(), encoded_uri)
         } else {
-            format!("{}{}?{}", self.endpoint_origin(), encoded_uri, canonical_query)
+            format!(
+                "{}{}?{}",
+                self.endpoint_origin(),
+                encoded_uri,
+                canonical_query
+            )
         };
 
         let signed = sign_v4_headers(
@@ -205,11 +210,12 @@ impl S3Client {
             req = req.set("Content-Type", ct);
         }
 
-        let resp_res = if body.is_empty() && (method == "GET" || method == "DELETE" || method == "HEAD") {
-            req.call()
-        } else {
-            req.send_bytes(body)
-        };
+        let resp_res =
+            if body.is_empty() && (method == "GET" || method == "DELETE" || method == "HEAD") {
+                req.call()
+            } else {
+                req.send_bytes(body)
+            };
 
         match resp_res {
             Ok(resp) => {
@@ -258,7 +264,8 @@ impl S3Client {
         let key_re = Regex::new(r"<Key>([^<]+)</Key>").context("key regex")?;
         let next_re = Regex::new(r"<NextContinuationToken>([^<]+)</NextContinuationToken>")
             .context("token regex")?;
-        let trunc_re = Regex::new(r"<IsTruncated>\s*true\s*</IsTruncated>").context("trunc regex")?;
+        let trunc_re =
+            Regex::new(r"<IsTruncated>\s*true\s*</IsTruncated>").context("trunc regex")?;
 
         let mut seen_tokens: HashSet<String> = HashSet::new();
         let mut completed = false;
@@ -349,10 +356,7 @@ pub fn sign_v4_headers(
     }
     headers.sort_by(|a, b| a.0.cmp(b.0));
 
-    let canonical_headers: String = headers
-        .iter()
-        .map(|(k, v)| format!("{k}:{v}\n"))
-        .collect();
+    let canonical_headers: String = headers.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
     let signed_headers: String = headers
         .iter()
         .map(|(k, _)| *k)
@@ -368,7 +372,10 @@ pub fn sign_v4_headers(
         sha256_hex(canonical_request.as_bytes())
     );
 
-    let k_date = hmac_sha256(format!("AWS4{secret_key}").as_bytes(), date_stamp.as_bytes());
+    let k_date = hmac_sha256(
+        format!("AWS4{secret_key}").as_bytes(),
+        date_stamp.as_bytes(),
+    );
     let k_region = hmac_sha256(&k_date, region.as_bytes());
     let k_service = hmac_sha256(&k_region, b"s3");
     let k_signing = hmac_sha256(&k_service, b"aws4_request");
@@ -458,11 +465,17 @@ mod tests {
 
     #[test]
     fn s3_encoding_and_xml_unescape_work() {
-        assert_eq!(uri_encode_path("hosts/mac studio/a+b.json"), "/hosts/mac%20studio/a%2Bb.json");
+        assert_eq!(
+            uri_encode_path("hosts/mac studio/a+b.json"),
+            "/hosts/mac%20studio/a%2Bb.json"
+        );
         assert_eq!(
             build_canonical_query(&[("prefix", "hosts/a b/"), ("list-type", "2")]),
             "list-type=2&prefix=hosts%2Fa%20b%2F"
         );
-        assert_eq!(xml_unescape("a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;"), "a&b<c>\"d\"'e'");
+        assert_eq!(
+            xml_unescape("a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;"),
+            "a&b<c>\"d\"'e'"
+        );
     }
 }

@@ -1,5 +1,5 @@
 use crate::adapters::all_adapters;
-use crate::config::{agx_dir, config_path, index_db_path, load_config};
+use crate::config::{agx_dir, config_path, index_db_path};
 use crate::crypto::resolve_passphrase;
 use crate::hooks::hook_status;
 use crate::skills::list_skills;
@@ -64,7 +64,9 @@ fn compact_hook_summary(hook_status_text: &str) -> String {
 }
 
 pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
-    let cfg = load_config();
+    let cfg_res = crate::config::load_config_checked();
+    let cfg_err = cfg_res.as_ref().err().map(|e| e.to_string());
+    let cfg = cfg_res.unwrap_or_default();
     let home_dir = agx_dir();
     let mut checks = Vec::new();
 
@@ -81,8 +83,22 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
     };
     checks.push(DoctorCheck {
         category: "config".into(),
-        status: if cfg_exists { "ok" } else { "info" }.into(),
-        detail: format!("backend: {backend} | redact_secrets: {}", cfg.redact_secrets),
+        status: if cfg_err.is_some() {
+            "warn"
+        } else if cfg_exists {
+            "ok"
+        } else {
+            "info"
+        }
+        .into(),
+        detail: if let Some(err) = cfg_err {
+            format!("corrupted config.json: {err}")
+        } else {
+            format!(
+                "backend: {backend} | redact_secrets: {}",
+                cfg.redact_secrets
+            )
+        },
     });
 
     // 2. E2EE Key status
@@ -92,7 +108,10 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
             category: "e2ee".into(),
             status: if key_ok { "ok" } else { "warn" }.into(),
             detail: if key_ok {
-                format!("enabled (passphrase resolved via {})", cfg.e2ee.passphrase_env)
+                format!(
+                    "enabled (passphrase resolved via {})",
+                    cfg.e2ee.passphrase_env
+                )
             } else {
                 format!(
                     "enabled but passphrase not found in env {} or ~/.agx/e2ee.key",
@@ -141,16 +160,40 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
     if let Some(user_home) = dirs::home_dir() {
         let mcp_targets = [
             ("claude-code", user_home.join(".claude.json"), "\"agx\""),
-            ("codex", user_home.join(".codex/config.toml"), "[mcp_servers.agx]"),
-            ("cline", user_home.join(".cline/data/settings/cline_mcp_settings.json"), "\"agx\""),
+            (
+                "codex",
+                user_home.join(".codex/config.toml"),
+                "[mcp_servers.agx]",
+            ),
+            (
+                "cline",
+                user_home.join(".cline/data/settings/cline_mcp_settings.json"),
+                "\"agx\"",
+            ),
             ("gemini", user_home.join(".gemini/settings.json"), "\"agx\""),
-            ("antigravity", user_home.join(".gemini/antigravity/mcp_config.json"), "\"agx\""),
-            ("opencode", user_home.join(".config/opencode/opencode.json"), "\"agx\""),
-            ("reasonix", user_home.join(".reasonix/config.toml"), "[mcp_servers.agx]"),
+            (
+                "antigravity",
+                user_home.join(".gemini/antigravity/mcp_config.json"),
+                "\"agx\"",
+            ),
+            (
+                "opencode",
+                user_home.join(".config/opencode/opencode.json"),
+                "\"agx\"",
+            ),
+            (
+                "reasonix",
+                user_home.join(".reasonix/config.toml"),
+                "[mcp_servers.agx]",
+            ),
             ("hermes", user_home.join(".hermes/config.yaml"), "agx:"),
             ("kiro", user_home.join(".kiro/settings/mcp.json"), "\"agx\""),
             ("cursor", user_home.join(".cursor/mcp.json"), "\"agx\""),
-            ("windsurf", user_home.join(".codeium/windsurf/mcp_config.json"), "\"agx\""),
+            (
+                "windsurf",
+                user_home.join(".codeium/windsurf/mcp_config.json"),
+                "\"agx\"",
+            ),
         ];
         let wired: Vec<&str> = mcp_targets
             .iter()
@@ -194,11 +237,15 @@ pub fn run_doctor(workspace: Option<&Path>) -> Result<DoctorReport> {
 
     // 7. Distiller model status (recognizes openai / ollama / http presets)
     let mode = cfg.distiller.mode.trim().to_ascii_lowercase();
-    let distiller_active = !mode.is_empty() && mode != "offline" && !cfg.distiller.endpoint.trim().is_empty();
+    let distiller_active =
+        !mode.is_empty() && mode != "offline" && !cfg.distiller.endpoint.trim().is_empty();
     let distill_status = if distiller_active {
         (
             "ok",
-            format!("{} / {} ({})", mode, cfg.distiller.model, cfg.distiller.endpoint),
+            format!(
+                "{} / {} ({})",
+                mode, cfg.distiller.model, cfg.distiller.endpoint
+            ),
         )
     } else {
         (
@@ -234,7 +281,8 @@ mod tests {
 
     #[test]
     fn parses_deadletter_count_case_insensitively() {
-        let sample = "Queue Dir: /tmp/q\nQueued Events:   2\nDeadletter:      3\nWorker Active:   false\n";
+        let sample =
+            "Queue Dir: /tmp/q\nQueued Events:   2\nDeadletter:      3\nWorker Active:   false\n";
         assert_eq!(parse_deadletter_count(sample), 3);
         assert_eq!(
             compact_hook_summary(sample),

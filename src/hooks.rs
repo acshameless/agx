@@ -164,7 +164,8 @@ pub fn normalize_hook_payload(
         }
     };
 
-    let event_name = str_field(&val, &["hook_event_name", "event", "type"]).unwrap_or(default_event);
+    let event_name =
+        str_field(&val, &["hook_event_name", "event", "type"]).unwrap_or(default_event);
 
     let transcript_path = str_field(&val, &["transcript_path", "transcriptPath"]);
 
@@ -203,7 +204,10 @@ pub fn normalize_hook_payload(
     }
 
     let mut hints = Vec::new();
-    if let Some(inp) = val.get("input-messages").or_else(|| val.get("input_messages")) {
+    if let Some(inp) = val
+        .get("input-messages")
+        .or_else(|| val.get("input_messages"))
+    {
         match inp {
             Value::Array(arr) => {
                 for item in arr {
@@ -211,7 +215,11 @@ pub fn normalize_hook_payload(
                         if !s.trim().is_empty() {
                             hints.push(format!("user: {}", s.trim()));
                         }
-                    } else if let Some(txt) = item.get("text").or_else(|| item.get("content")).and_then(|v| v.as_str()) {
+                    } else if let Some(txt) = item
+                        .get("text")
+                        .or_else(|| item.get("content"))
+                        .and_then(|v| v.as_str())
+                    {
                         if !txt.trim().is_empty() {
                             hints.push(format!("user: {}", txt.trim()));
                         }
@@ -224,7 +232,14 @@ pub fn normalize_hook_payload(
             _ => {}
         }
     }
-    if let Some(last_msg) = str_field(&val, &["last-assistant-message", "last_assistant_message", "message"]) {
+    if let Some(last_msg) = str_field(
+        &val,
+        &[
+            "last-assistant-message",
+            "last_assistant_message",
+            "message",
+        ],
+    ) {
         hints.push(format!("assistant: {last_msg}"));
     }
 
@@ -251,7 +266,13 @@ pub fn enqueue_hook_event(event: &HookEvent) -> Result<PathBuf> {
     let safe_id: String = event
         .id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let final_path = queue_dir.join(format!("{safe_id}.json"));
     let content = serde_json::to_string_pretty(event)? + "\n";
@@ -332,7 +353,8 @@ fn try_acquire_worker_lock(queue_dir: &Path) -> Result<Option<WorkerLockGuard>> 
                     {
                         Some(info) => {
                             let age_ms = now_ms().saturating_sub(info.started_at_ms);
-                            age_ms > WORKER_LOCK_STALE_MS || (!is_pid_alive(info.pid) && age_ms > 2_000)
+                            age_ms > WORKER_LOCK_STALE_MS
+                                || (!is_pid_alive(info.pid) && age_ms > 2_000)
                         }
                         None => fs::metadata(&lock_path)
                             .and_then(|m| m.modified())
@@ -415,9 +437,7 @@ fn move_to_deadletter(queue_dir: &Path, path: &Path) {
     let dead_dir = queue_dir.join("deadletter");
     if fs::create_dir_all(&dead_dir).is_ok() {
         if let Some(fname) = path.file_name() {
-            if fs::rename(path, dead_dir.join(fname)).is_ok() {
-                return;
-            }
+            if fs::rename(path, dead_dir.join(fname)).is_ok() {}
         }
     }
     // Fail-closed: if moving to deadletter fails, preserve the source event instead of deleting it.
@@ -560,7 +580,11 @@ fn resolve_session_and_messages(
             .iter()
             .filter(|s| s.agent.eq_ignore_ascii_case(&event.agent) && s.cwd == event.cwd)
             .collect();
-        by_cwd.sort_by(|a, b| b.mtime.partial_cmp(&a.mtime).unwrap_or(std::cmp::Ordering::Equal));
+        by_cwd.sort_by(|a, b| {
+            b.mtime
+                .partial_cmp(&a.mtime)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         if let Some(found) = by_cwd.first() {
             let msgs = parse_messages_for_session(found);
             return Some(((*found).clone(), msgs));
@@ -690,12 +714,7 @@ pub fn should_auto_sync(cfg: &AgxConfig, session: &Session, turn_count: usize) -
         }
         if let Some(ref req_tag) = rules.require_tag {
             let rt = req_tag.trim();
-            if !rt.is_empty()
-                && !session
-                    .tags
-                    .iter()
-                    .any(|t| t.eq_ignore_ascii_case(rt))
-            {
+            if !rt.is_empty() && !session.tags.iter().any(|t| t.eq_ignore_ascii_case(rt)) {
                 return false;
             }
         }
@@ -797,13 +816,26 @@ fn drain_queue_once(cfg: &AgxConfig, queue_dir: &Path) -> Result<usize> {
                 move_to_deadletter(queue_dir, &path);
                 continue;
             };
-            if let Err(e) = process_hook_event(cfg, &event) {
-                eprintln!(
-                    "[agx hook worker] failed processing {}: {e}",
-                    path.display()
-                );
-                move_to_deadletter(queue_dir, &path);
-                continue;
+            match process_hook_event(cfg, &event) {
+                Err(e) => {
+                    eprintln!(
+                        "[agx hook worker] failed processing {}: {e}",
+                        path.display()
+                    );
+                    move_to_deadletter(queue_dir, &path);
+                    continue;
+                }
+                Ok(outcome) if !outcome.distilled => {
+                    eprintln!(
+                        "[agx hook worker] unresolved session for {} (agent={}, sid={}); moving to deadletter",
+                        path.display(),
+                        event.agent,
+                        event.session_id
+                    );
+                    move_to_deadletter(queue_dir, &path);
+                    continue;
+                }
+                Ok(_) => {}
             }
             let _ = fs::remove_file(&path);
             processed += 1;
@@ -1092,11 +1124,14 @@ mod tests {
         let ev = normalize_hook_payload(
             "claude-code",
             Some("stop"),
-            Some(&serde_json::json!({
-                "session_id": "cc-hook-1",
-                "transcript_path": transcript.to_string_lossy(),
-                "cwd": "/repo/service"
-            }).to_string()),
+            Some(
+                &serde_json::json!({
+                    "session_id": "cc-hook-1",
+                    "transcript_path": transcript.to_string_lossy(),
+                    "cwd": "/repo/service"
+                })
+                .to_string(),
+            ),
             None,
             None,
         )
@@ -1124,10 +1159,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&transcript).unwrap(), cc_content);
 
         // Verify snippets and status work without creating native dirs
-        assert!(hook_snippet("claude-code").unwrap().contains("agx hook claude-code stop"));
+        assert!(hook_snippet("claude-code")
+            .unwrap()
+            .contains("agx hook claude-code stop"));
         assert!(hook_snippet("cline").unwrap().contains("TaskComplete"));
         assert!(hook_snippet("codex").unwrap().contains("notify"));
-        assert!(hook_status(&cfg).unwrap().contains("Distiller Mode:  offline"));
+        assert!(hook_status(&cfg)
+            .unwrap()
+            .contains("Distiller Mode:  offline"));
 
         if let Some(h) = old_home {
             std::env::set_var("HOME", h);

@@ -81,10 +81,21 @@ fn spawn_mock_ai_server() -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) 
                         // Cross-lingual mock semantic space (4-dim):
                         // dim 0 = auth/oauth/令牌/续期, dim 1 = sqlite/wal/数据库, dim 2 = docker/build, dim 3 = other
                         let v: Value = serde_json::from_str(&body_str).unwrap_or(Value::Null);
-                        let inp = v.get("input").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
-                        let emb = if inp.contains("oauth") || inp.contains("token") || inp.contains("令牌") || inp.contains("续期") {
+                        let inp = v
+                            .get("input")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        let emb = if inp.contains("oauth")
+                            || inp.contains("token")
+                            || inp.contains("令牌")
+                            || inp.contains("续期")
+                        {
                             vec![0.98_f32, 0.05, 0.02, 0.01]
-                        } else if inp.contains("sqlite") || inp.contains("wal") || inp.contains("数据库") {
+                        } else if inp.contains("sqlite")
+                            || inp.contains("wal")
+                            || inp.contains("数据库")
+                        {
                             vec![0.02_f32, 0.99, 0.01, 0.01]
                         } else {
                             vec![0.01_f32, 0.02, 0.98, 0.05]
@@ -191,7 +202,11 @@ fn test_ollama_cross_lingual_semantic_recall_redaction_and_distillation() {
         )
         .unwrap();
     assert!(!hits.is_empty());
-    assert_eq!(hits[0].id, "zh-auth-1", "expected cross-lingual recall of zh-auth-1, got {:?}", hits);
+    assert_eq!(
+        hits[0].id, "zh-auth-1",
+        "expected cross-lingual recall of zh-auth-1, got {:?}",
+        hits
+    );
     assert!(hits[0].semantic_score.unwrap_or(0.0) > 0.95);
 
     // 2. Test Ollama LLM distillation
@@ -220,19 +235,29 @@ fn test_ollama_cross_lingual_semantic_recall_redaction_and_distillation() {
     let msgs = vec![NormalizedMessage {
         role: "user".into(),
         mode: None,
-        text: "请帮我修复令牌过期自动续期竞态，临时 token ghp_1234567890abcdefghij1234567890".into(),
+        text: "请帮我修复令牌过期自动续期竞态，临时 token ghp_1234567890abcdefghij1234567890"
+            .into(),
         tools: vec![],
     }];
     let out = distill_session(&cfg, &sess, &msgs);
     assert!(out.summary.contains("single-flight mutex"));
-    assert_eq!(out.decisions, vec!["Adopt single-flight mutex with 30s expiry skew"]);
-    assert_eq!(out.lessons, vec!["Never acquire token store lock twice inside 401 retry"]);
+    assert_eq!(
+        out.decisions,
+        vec!["Adopt single-flight mutex with 30s expiry skew"]
+    );
+    assert_eq!(
+        out.lessons,
+        vec!["Never acquire token store lock twice inside 401 retry"]
+    );
 
     // Verify ZERO raw secrets ever reached the mock HTTP embedding or LLM endpoints!
     let reqs = captured.lock().unwrap();
     assert!(reqs.len() >= 4);
     for r in reqs.iter() {
-        assert!(!r.contains("ghp_1234567890"), "raw secret leaked to HTTP endpoint: {r}");
+        assert!(
+            !r.contains("ghp_1234567890"),
+            "raw secret leaked to HTTP endpoint: {r}"
+        );
     }
 
     // 3. Graceful offline fallback when endpoint is unreachable
@@ -257,7 +282,12 @@ fn test_ollama_cross_lingual_semantic_recall_redaction_and_distillation() {
     let fallback_out = distill_session(&broken_cfg, &sess, &msgs);
     assert!(!fallback_out.summary.is_empty());
     let fallback_hits = idx
-        .search("SQLite WAL", SearchMode::Hybrid, &SearchFilter::default(), 5)
+        .search(
+            "SQLite WAL",
+            SearchMode::Hybrid,
+            &SearchFilter::default(),
+            5,
+        )
         .unwrap();
     assert!(!fallback_hits.is_empty());
 

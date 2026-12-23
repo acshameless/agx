@@ -92,8 +92,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
     }
 
     fn parse_messages(&self, path: &Path) -> Result<Vec<NormalizedMessage>> {
-        let raw = fs::read_to_string(path)?;
-        self.parse_messages_bytes(raw.as_bytes())
+        let raw = fs::read(path)?;
+        self.parse_messages_bytes(&raw)
     }
 
     fn parse_messages_bytes(&self, bytes: &[u8]) -> Result<Vec<NormalizedMessage>> {
@@ -138,7 +138,13 @@ impl AgentAdapter for ClaudeCodeAdapter {
 fn peek_claude_jsonl(path: &Path) -> (String, String, String, Vec<String>, Vec<String>) {
     let lines = super::read_first_lines(path, 200);
     if lines.is_empty() {
-        return (String::new(), String::new(), String::new(), Vec::new(), Vec::new());
+        return (
+            String::new(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        );
     }
     let mut cwd = String::new();
     let mut title = String::new();

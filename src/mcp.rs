@@ -1,4 +1,6 @@
-use crate::adapters::{discover_all_sessions, find_adapter, heuristic_summary, parse_messages_for_session};
+use crate::adapters::{
+    discover_all_sessions, find_adapter, heuristic_summary, parse_messages_for_session,
+};
 use crate::config::{handoffs_dir, load_config, sanitize_host_id};
 use crate::distill::distill_session;
 use crate::env_diff::{collect_env_fingerprint, compute_env_diff};
@@ -53,10 +55,7 @@ pub fn sync_full_search_index(
     index.sync_docs(&docs, force)
 }
 
-pub fn branch_to_indexable_doc(
-    meta: &ForkBranchMeta,
-    msgs: &[NormalizedMessage],
-) -> IndexableDoc {
+pub fn branch_to_indexable_doc(meta: &ForkBranchMeta, msgs: &[NormalizedMessage]) -> IndexableDoc {
     let mtime = DateTime::parse_from_rfc3339(&meta.updated_at)
         .map(|dt| dt.timestamp() as f64)
         .unwrap_or(0.0);
@@ -79,26 +78,54 @@ pub fn branch_to_indexable_doc(
     }
 }
 
+const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
+
 pub fn serve_stdio(cfg: McpServerConfig) -> Result<()> {
+    use std::io::Read;
+
     let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
 
-    for line_res in stdin.lock().lines() {
-        let line = match line_res {
-            Ok(l) => l,
+    loop {
+        let mut buf = Vec::new();
+        let n = (&mut reader)
+            .take((MAX_MCP_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut buf);
+        match n {
+            Ok(0) => break,
+            Ok(_) => {
+                if buf.len() > MAX_MCP_LINE_BYTES {
+                    // Drain remainder of oversized line until newline so stream stays framed
+                    let mut discard = Vec::new();
+                    if !buf.ends_with(b"\n") {
+                        let _ = reader.read_until(b'\n', &mut discard);
+                    }
+                    let resp = jsonrpc_error(
+                        Value::Null,
+                        -32600,
+                        "Invalid Request: payload exceeds 4 MiB limit",
+                    );
+                    let encoded = serde_json::to_string(&resp)?;
+                    writeln!(out, "{encoded}")?;
+                    out.flush()?;
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&buf);
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if let Some(resp) = handle_jsonrpc_line(&line, &cfg) {
+                    let encoded = serde_json::to_string(&resp)?;
+                    writeln!(out, "{encoded}")?;
+                    out.flush()?;
+                }
+            }
             Err(e) => {
                 eprintln!("[agx mcp] stdin read error: {e}");
                 break;
             }
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(resp) = handle_jsonrpc_line(&line, &cfg) {
-            let encoded = serde_json::to_string(&resp)?;
-            writeln!(out, "{encoded}")?;
-            out.flush()?;
         }
     }
     Ok(())
@@ -108,7 +135,6 @@ pub fn handle_jsonrpc_line(line: &str, cfg: &McpServerConfig) -> Option<Value> {
     if line.trim().is_empty() {
         return None;
     }
-    const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
     if line.len() > MAX_MCP_LINE_BYTES {
         return Some(jsonrpc_error(
             Value::Null,
@@ -160,9 +186,7 @@ pub fn handle_jsonrpc_line(line: &str, cfg: &McpServerConfig) -> Option<Value> {
     };
 
     // Notifications (no `id` field) must not produce a JSON-RPC response.
-    let Some(id) = id_opt else {
-        return None;
-    };
+    let id = id_opt?;
 
     let params = match obj.get("params") {
         Some(v) => v.clone(),
@@ -399,15 +423,39 @@ fn handle_tools_call(
 
     match name {
         "search_sessions" => {
-            reject_unknown_args(args, &["query", "agent", "cwd", "mode", "limit", "include_remote"])?;
+            reject_unknown_args(
+                args,
+                &["query", "agent", "cwd", "mode", "limit", "include_remote"],
+            )?;
             tool_search_sessions(args, cfg)
         }
         "get_handoff" => {
-            reject_unknown_args(args, &["session_id", "target_agent", "target_cwd", "start_turn", "end_turn", "branch", "write_files"])?;
+            reject_unknown_args(
+                args,
+                &[
+                    "session_id",
+                    "target_agent",
+                    "target_cwd",
+                    "start_turn",
+                    "end_turn",
+                    "branch",
+                    "write_files",
+                ],
+            )?;
             tool_get_handoff(args, cfg)
         }
         "read_transcript_range" => {
-            reject_unknown_args(args, &["session_id", "start_turn", "end_turn", "branch", "redact", "max_chars_per_turn"])?;
+            reject_unknown_args(
+                args,
+                &[
+                    "session_id",
+                    "start_turn",
+                    "end_turn",
+                    "branch",
+                    "redact",
+                    "max_chars_per_turn",
+                ],
+            )?;
             tool_read_transcript_range(args)
         }
         "list_branches" => {
@@ -423,7 +471,17 @@ fn handle_tools_call(
             tool_get_skill(args, cfg)
         }
         "save_memory" => {
-            reject_unknown_args(args, &["session_id", "agent", "summary", "decisions", "lessons", "tags"])?;
+            reject_unknown_args(
+                args,
+                &[
+                    "session_id",
+                    "agent",
+                    "summary",
+                    "decisions",
+                    "lessons",
+                    "tags",
+                ],
+            )?;
             tool_save_memory(args)
         }
         other => Err((-32602, format!("Unknown tool: {other}"))),
@@ -490,7 +548,10 @@ fn opt_string_vec(
             let mut out = Vec::new();
             for v in arr {
                 let Some(s) = v.as_str() else {
-                    return Err((-32602, format!("Invalid params: `{key}` elements must be strings")));
+                    return Err((
+                        -32602,
+                        format!("Invalid params: `{key}` elements must be strings"),
+                    ));
                 };
                 let t = s.trim();
                 if !t.is_empty() {
@@ -499,7 +560,10 @@ fn opt_string_vec(
             }
             Ok(out)
         }
-        Some(_) => Err((-32602, format!("Invalid params: `{key}` must be an array of strings"))),
+        Some(_) => Err((
+            -32602,
+            format!("Invalid params: `{key}` must be an array of strings"),
+        )),
     }
 }
 
@@ -515,9 +579,18 @@ fn tool_save_memory(args: &Map<String, Value>) -> std::result::Result<Value, (i6
 
     let mut rstats = RedactionStats::default();
     let summary = redact_text(&summary_in, &mut rstats);
-    let decisions: Vec<String> = decisions_in.iter().map(|d| redact_text(d, &mut rstats)).collect();
-    let lessons: Vec<String> = lessons_in.iter().map(|l| redact_text(l, &mut rstats)).collect();
-    let tags: Vec<String> = tags_in.iter().map(|t| redact_text(t, &mut rstats)).collect();
+    let decisions: Vec<String> = decisions_in
+        .iter()
+        .map(|d| redact_text(d, &mut rstats))
+        .collect();
+    let lessons: Vec<String> = lessons_in
+        .iter()
+        .map(|l| redact_text(l, &mut rstats))
+        .collect();
+    let tags: Vec<String> = tags_in
+        .iter()
+        .map(|t| redact_text(t, &mut rstats))
+        .collect();
 
     let key = if raw_id.contains(':') {
         raw_id.clone()
@@ -525,6 +598,8 @@ fn tool_save_memory(args: &Map<String, Value>) -> std::result::Result<Value, (i6
         format!("{agent}:{raw_id}")
     };
 
+    let mut decisions_added = 0usize;
+    let mut lessons_added = 0usize;
     crate::store::update_store(|store| {
         let entry = store.entry(key.clone()).or_default();
         if !summary.is_empty() {
@@ -533,11 +608,13 @@ fn tool_save_memory(args: &Map<String, Value>) -> std::result::Result<Value, (i6
         for d in &decisions {
             if !entry.decisions.contains(d) {
                 entry.decisions.push(d.clone());
+                decisions_added += 1;
             }
         }
         for l in &lessons {
             if !entry.lessons.contains(l) {
                 entry.lessons.push(l.clone());
+                lessons_added += 1;
             }
         }
         for t in &tags {
@@ -553,13 +630,11 @@ fn tool_save_memory(args: &Map<String, Value>) -> std::result::Result<Value, (i6
         "saved": true,
         "key": key,
         "redacted_secrets": rstats.redacted,
-        "decisions_added": decisions.len(),
-        "lessons_added": lessons.len(),
+        "decisions_added": decisions_added,
+        "lessons_added": lessons_added,
     });
     let text = format!(
-        "Saved shared memory under `{key}` ({} decision(s), {} lesson(s), {} secret(s) redacted).",
-        decisions.len(),
-        lessons.len(),
+        "Saved shared memory under `{key}` ({decisions_added} decision(s) added, {lessons_added} lesson(s) added, {} secret(s) redacted).",
         rstats.redacted
     );
     Ok(tool_ok(text, payload))
@@ -602,10 +677,7 @@ fn opt_pos_usize(
                 ));
             };
             if v == 0 {
-                return Err((
-                    -32602,
-                    format!("Invalid params: `{key}` must be >= 1"),
-                ));
+                return Err((-32602, format!("Invalid params: `{key}` must be >= 1")));
             }
             Ok(Some(v as usize))
         }
@@ -682,7 +754,8 @@ fn tool_search_sessions(
             let safe_cwd = redact_text(&h.cwd, &mut rstats);
             let safe_summary = redact_text(&h.summary, &mut rstats);
             let safe_raw_title = redact_text(&h.raw_title, &mut rstats);
-            let safe_tags: Vec<String> = h.tags.iter().map(|t| redact_text(t, &mut rstats)).collect();
+            let safe_tags: Vec<String> =
+                h.tags.iter().map(|t| redact_text(t, &mut rstats)).collect();
             let safe_decisions: Vec<String> = h
                 .decisions
                 .iter()
@@ -727,8 +800,16 @@ fn tool_search_sessions(
             } else {
                 raw_title_s
             };
-            let fork_badge = if r["is_fork"].as_bool().unwrap_or(false) { " [fork]" } else { "" };
-            let remote_badge = if r["is_remote"].as_bool().unwrap_or(false) { " [remote]" } else { "" };
+            let fork_badge = if r["is_fork"].as_bool().unwrap_or(false) {
+                " [fork]"
+            } else {
+                ""
+            };
+            let remote_badge = if r["is_remote"].as_bool().unwrap_or(false) {
+                " [remote]"
+            } else {
+                ""
+            };
             lines.push(format!(
                 "{}. {}:{} ({}{}{} | {} | {} turns | score={:.3}) — {}",
                 i + 1,
@@ -897,6 +978,11 @@ fn tool_get_handoff(
         Ok(r) => r,
         Err(e) => return Ok(tool_error(&e.to_string())),
     };
+    if resolved.session.status == "locked" {
+        return Ok(tool_error(
+            "Session is E2EE-locked; configure AGX_E2EE_PASSPHRASE or key_file first",
+        ));
+    }
 
     let total_turns = resolved.msgs.len();
     let start_turn = start_turn_opt.unwrap_or(1);
@@ -933,7 +1019,9 @@ fn tool_get_handoff(
             if !std::path::Path::new(&c).is_dir() {
                 return Err((
                     -32602,
-                    format!("Invalid params: `target_cwd` does not exist or is not a directory: {c}"),
+                    format!(
+                        "Invalid params: `target_cwd` does not exist or is not a directory: {c}"
+                    ),
                 ));
             }
             c
@@ -1050,7 +1138,10 @@ fn tool_get_handoff(
             "- **Turn Scope**: `{start_turn}..{end_turn}` (of `{total_turns}` total turns)\n"
         ));
     }
-    md.push_str(&format!("- **Generated**: `{}`\n\n", Utc::now().to_rfc3339()));
+    md.push_str(&format!(
+        "- **Generated**: `{}`\n\n",
+        Utc::now().to_rfc3339()
+    ));
 
     md.push_str("## 1. Summary & Distilled Context\n\n");
     md.push_str(&format!("{summary}\n\n"));
@@ -1119,7 +1210,8 @@ fn tool_get_handoff(
             start_turn,
         );
         let transcript_md = redact_text(&raw_transcript_md, &mut rstats);
-        if let Err(e) = crate::store::atomic_write_bytes(&transcript_path, transcript_md.as_bytes()) {
+        if let Err(e) = crate::store::atomic_write_bytes(&transcript_path, transcript_md.as_bytes())
+        {
             return Err((-32603, format!("Failed to write transcript.md: {e}")));
         }
 
@@ -1129,10 +1221,16 @@ fn tool_get_handoff(
             md.push_str("## 3. PreHandoff Hook Output\n\n");
             md.push_str(&format!("- **Exit Code**: `{}`\n", hook_result.exit_code));
             if !hook_result.stdout.is_empty() {
-                md.push_str(&format!("```\n{}\n```\n", redact_text(&hook_result.stdout, &mut rstats)));
+                md.push_str(&format!(
+                    "```\n{}\n```\n",
+                    redact_text(&hook_result.stdout, &mut rstats)
+                ));
             }
             if !hook_result.stderr.is_empty() {
-                md.push_str(&format!("Stderr:\n```\n{}\n```\n", redact_text(&hook_result.stderr, &mut rstats)));
+                md.push_str(&format!(
+                    "Stderr:\n```\n{}\n```\n",
+                    redact_text(&hook_result.stderr, &mut rstats)
+                ));
             }
             md.push('\n');
         }
@@ -1143,7 +1241,10 @@ fn tool_get_handoff(
         md.push_str("## 4. Recent Conversation Tail\n\n");
         let tail_start = sliced_msgs.len().saturating_sub(6);
         for (idx, m) in sliced_msgs.iter().enumerate().skip(tail_start) {
-            let preview: String = redact_text(m.text.trim(), &mut rstats).chars().take(420).collect();
+            let preview: String = redact_text(m.text.trim(), &mut rstats)
+                .chars()
+                .take(420)
+                .collect();
             md.push_str(&format!(
                 "- **Turn {} ({})**: {}\n",
                 start_turn + idx,
@@ -1171,7 +1272,10 @@ fn tool_get_handoff(
         md.push_str("## 3. Recent Conversation Tail\n\n");
         let tail_start = sliced_msgs.len().saturating_sub(6);
         for (idx, m) in sliced_msgs.iter().enumerate().skip(tail_start) {
-            let preview: String = redact_text(m.text.trim(), &mut rstats).chars().take(420).collect();
+            let preview: String = redact_text(m.text.trim(), &mut rstats)
+                .chars()
+                .take(420)
+                .collect();
             md.push_str(&format!(
                 "- **Turn {} ({})**: {}\n",
                 start_turn + idx,
@@ -1213,7 +1317,11 @@ fn tool_read_transcript_range(
     let start_turn = opt_pos_usize(args, "start_turn")?.unwrap_or(1);
     let end_turn_opt = opt_pos_usize(args, "end_turn")?;
     let redact = opt_bool(args, "redact", true)?;
-    let max_chars_opt = Some(opt_pos_usize(args, "max_chars_per_turn")?.unwrap_or(8000).min(32000));
+    let max_chars_opt = Some(
+        opt_pos_usize(args, "max_chars_per_turn")?
+            .unwrap_or(8000)
+            .min(32000),
+    );
 
     if let Some(end_turn) = end_turn_opt {
         if end_turn < start_turn {
@@ -1238,6 +1346,11 @@ fn tool_read_transcript_range(
         Ok(r) => r,
         Err(e) => return Ok(tool_error(&e.to_string())),
     };
+    if resolved.session.status == "locked" {
+        return Ok(tool_error(
+            "Session is E2EE-locked; configure AGX_E2EE_PASSPHRASE or key_file first",
+        ));
+    }
 
     let total_turns = resolved.msgs.len();
     if total_turns > 0 && start_turn > total_turns {
@@ -1251,7 +1364,10 @@ fn tool_read_transcript_range(
         0
     } else {
         let max_end = start_turn.saturating_add(99); // Cap at 100 turns per MCP call
-        end_turn_opt.unwrap_or(total_turns).min(total_turns).min(max_end)
+        end_turn_opt
+            .unwrap_or(total_turns)
+            .min(total_turns)
+            .min(max_end)
     };
 
     let slice = if total_turns == 0 {
@@ -1412,15 +1528,13 @@ mod tests {
 
         // Invalid request -> -32600 preserving string id
         let inv_req =
-            handle_jsonrpc_line(r#"{"jsonrpc":"1.0","id":"req-1","method":"ping"}"#, &cfg)
-                .unwrap();
+            handle_jsonrpc_line(r#"{"jsonrpc":"1.0","id":"req-1","method":"ping"}"#, &cfg).unwrap();
         assert_eq!(inv_req["error"]["code"], -32600);
         assert_eq!(inv_req["id"], "req-1");
 
         // Method not found -> -32601 preserving numeric id
         let not_found =
-            handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":42,"method":"no/such"}"#, &cfg)
-                .unwrap();
+            handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":42,"method":"no/such"}"#, &cfg).unwrap();
         assert_eq!(not_found["error"]["code"], -32601);
         assert_eq!(not_found["id"], 42);
 
@@ -1442,15 +1556,14 @@ mod tests {
         assert_eq!(init_def["id"], "a");
 
         // Ping -> {}
-        let ping = handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, &cfg)
-            .unwrap();
+        let ping =
+            handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, &cfg).unwrap();
         assert_eq!(ping["id"], Value::Null);
         assert_eq!(ping["result"], json!({}));
 
         // tools/list
         let tools =
-            handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, &cfg)
-                .unwrap();
+            handle_jsonrpc_line(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, &cfg).unwrap();
         let names: Vec<&str> = tools["result"]["tools"]
             .as_array()
             .unwrap()
@@ -1580,7 +1693,10 @@ mod tests {
         assert_eq!(sc["end_turn"], 4);
         let turns = sc["turns"].as_array().unwrap();
         assert_eq!(turns.len(), 3);
-        assert!(!turns[0]["text"].as_str().unwrap().contains("ghp_1234567890"));
+        assert!(!turns[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("ghp_1234567890"));
         assert!(turns[0]["text"].as_str().unwrap().chars().count() <= 60);
 
         // 3. get_handoff with write_files: false does NOT write ~/.agx/handoffs/
@@ -1763,7 +1879,10 @@ mod tests {
         .unwrap();
         assert_eq!(r1["result"]["isError"], false);
         assert_eq!(r1["result"]["structuredContent"]["total_turns"], 0);
-        assert!(r1["result"]["structuredContent"]["turns"].as_array().unwrap().is_empty());
+        assert!(r1["result"]["structuredContent"]["turns"]
+            .as_array()
+            .unwrap()
+            .is_empty());
 
         let r2 = handle_jsonrpc_line(
             &json!({
